@@ -280,6 +280,11 @@ export interface DeparturesResponse {
   stop: string;
   date: string;
   time: string;
+  /**
+   * The instant the board is for (ISO 8601, UTC): `date` and `time` in the feed's zone. The page
+   * counts "in N min" from it, whatever zone the device is set to.
+   */
+  at: string;
   departures: DepartureJson[];
   /**
    * Live delays: "on" (asked and answered), "off" (no source configured, or the board isn't for
@@ -547,6 +552,7 @@ export class Planner {
       stop: stop.name,
       date: formatDate(date),
       time: formatClock(from),
+      at: instantOf(date, from, zone).toISOString(),
       departures: departures.slice(0, limit).map((d) => d.json),
       live: state,
       feed: loaded.info,

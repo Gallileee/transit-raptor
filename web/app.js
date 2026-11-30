@@ -1,6 +1,8 @@
 // The page: a search form, a list of journeys, and the selected one on a Leaflet map.
 // Everything shown comes from the JSON API and is written with textContent, never as HTML.
 
+import { clockIn, zoneOrDevice } from "./clock.js";
+
 const $ = (id) => document.getElementById(id);
 const form = $("search");
 const status = $("status");
@@ -20,19 +22,33 @@ let stepFree = false;
 let searchDate;
 /** Where the journeys shown go (the API's name), for searching on from a missed change. */
 let destination;
-/** The timetable in use: { firstDate, lastDate, loadedAt } from the API. */
+/** The timetable in use: { firstDate, lastDate, loadedAt, timeZone } from the API. */
 let feed;
 
 // --- form defaults and the URL --------------------------------------------------------------
 
 const pad = (n) => String(n).padStart(2, "0");
-const now = new Date();
-$("date").value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-$("time").value = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
+/**
+ * Today and now, first on the device's clock and again in the feed's zone once the API has said
+ * which it is: a phone still set to another zone then asks about Prague's today. Not over a
+ * date or time from the URL, nor one the person has already changed.
+ */
+const setByHand = new Set();
+function defaultWhen(zone) {
+  const { date, time } = clockIn(new Date(), zone);
+  if (!setByHand.has("date")) $("date").value = date;
+  if (!setByHand.has("time")) $("time").value = time;
+}
+defaultWhen(undefined);
+for (const name of ["date", "time"]) $(name).addEventListener("input", () => setByHand.add(name));
 
 const params = new URLSearchParams(location.search);
 for (const name of ["from", "to", "date", "time", "window"]) {
-  if (params.get(name)) form.elements[name].value = params.get(name);
+  if (params.get(name)) {
+    form.elements[name].value = params.get(name);
+    setByHand.add(name);
+  }
 }
 $("list").checked = params.get("list") === "1";
 $("stepFree").checked = params.get("stepFree") === "1";
@@ -85,6 +101,9 @@ async function search() {
   if ($("list").checked) query.set("list", "1");
   if ($("stepFree").checked) query.set("stepFree", "1");
   history.replaceState(null, "", `?${query}`);
+  // The journeys shown are for this date and time: the feed's zone arriving later keeps them.
+  setByHand.add("date");
+  setByHand.add("time");
 
   setStatus("Searching…");
   $("notice").hidden = true;
@@ -197,10 +216,18 @@ function day(iso) {
  */
 function showFeed(info) {
   if (!info) return;
+  const zoneChanged = info.timeZone !== feed?.timeZone;
   feed = info;
+  if (zoneChanged) defaultWhen(info.timeZone);
   const box = $("feed");
-  const loaded = new Date(info.loadedAt).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-  const today = isoToday();
+  const loaded = new Date(info.loadedAt).toLocaleString("en-GB", {
+    timeZone: zoneOrDevice(info.timeZone),
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  const today = clockIn(new Date(), info.timeZone).date;
   let text;
   let warn = false;
   if (!info.firstDate) {
@@ -219,13 +246,8 @@ function showFeed(info) {
   box.classList.toggle("warn", warn);
 }
 
-function isoToday() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-// A search answered first (one in the URL) already told us, and may be newer.
-fetch("/api/feed")
+// A search answered first already told us, and may be newer.
+const feedAsked = fetch("/api/feed")
   .then((response) => (response.ok ? response.json() : undefined))
   .then((info) => feed || showFeed(info), () => {});
 
@@ -599,4 +621,8 @@ function drawFallback(fallback) {
   return points;
 }
 
-if (params.get("from") && params.get("to")) search();
+// A search in the URL without a date or time waits for the feed's zone to fill them in.
+if (params.get("from") && params.get("to")) {
+  if (params.get("date") && params.get("time")) search();
+  else feedAsked.then(search);
+}

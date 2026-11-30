@@ -233,7 +233,9 @@ keeps the two most recently used dates in memory, and serves:
   shows the track Golemio gives ("4J": track 4, south part), in bold, once it is known (and so
   does a journey where one gets on a train). `platformLive` marks it in the API.
   `live` says whether delays were added (`on`, `off`, `error`); each departure has `delay`
-  (seconds, or null), `canceled` and `expectedMinutes`.
+  (seconds, or null), `canceled` and `expectedMinutes`. `at` is the instant the board is for
+  (ISO 8601, UTC: its `date` and `time` in the feed's zone), which the page counts "in N min"
+  from.
 
 **Live delays.** PID publishes where its vehicles are through Golemio, Prague's data platform.
 With a free API key from [api.golemio.cz/api-keys](https://api.golemio.cz/api-keys) in the
@@ -284,7 +286,8 @@ node --env-file-if-exists=.env dist/bin.js serve --gtfs data/pid
 ```
 - `GET /api/feed`: the timetable in use, `{"firstDate":"2026-11-09","lastDate":"2026-11-22",
   "loadedAt":"2026-11-14T17:30:12.345Z","timeZone":"Europe/Prague"}`. `timeZone` is the zone
-  the timetable's dates and times are in, and the one "today" and "now" are taken in. The dates are `feed_start_date` and `feed_end_date`
+  the timetable's dates and times are in, and the one "today" and "now" are taken in, by the
+  server and by the pages (`web/clock.js`: the device's clock read in that zone). The dates are `feed_start_date` and `feed_end_date`
   from `feed_info.txt`, or the first and last date with service in the calendar when the feed
   doesn't give them. For PID the calendar alone would say "until 12 Dec 2026": its train
   services run all year in `calendar.txt`, while the rest of the feed stops two weeks ahead.
@@ -391,8 +394,9 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
 - Times are shown as the timetable gives them. GTFS measures them from "noon minus 12 h", which
   on the two daylight-saving days is 23:00 (March) or 01:00 (October) by the clock: "now", "today"
   and the times asked of Golemio take that into account, but a time shown before the change on
-  those two nights is the timetable's, an hour off the clock. The page sends the device's date
-  and time; a device set to another zone than the feed's plans for its own clock.
+  those two nights is the timetable's, an hour off the clock. The pages read the device's clock
+  in the feed's zone, so a phone still set to another zone gets Prague's today and now; in the
+  hour the clocks go back, "now" on the board is the first 02:xx (the timetable's 01:xx).
 - Stops without times in `stop_times.txt` get times between the timed stops around them, by
   the distance travelled (`shape_dist_traveled`, else straight lines): on PID's real times,
   blanked at every other stop, that is 15 s off at the median (p90 43 s). Stops after the last

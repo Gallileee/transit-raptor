@@ -164,6 +164,7 @@ describe("a planner on a machine in another zone", () => {
     const planner = new Planner(prague, () => utc(2026, 10, 10, 23, 30));
     const board = await planner.departures({ stop: "Alpha" });
     expect([board.date, board.time]).toEqual(["2026-11-11", "00:30"]);
+    expect(board.at).toBe("2026-11-10T23:30:00.000Z"); // the instant, for the page's countdown
     expect(await planner.zone()).toBe(PRAGUE);
   });
 
@@ -172,6 +173,18 @@ describe("a planner on a machine in another zone", () => {
     const planner = new Planner(prague, () => utc(2026, 9, 25, 0, 30));
     const answer = await planner.departures({ stop: "Alpha" });
     expect([answer.date, answer.time]).toEqual(["2026-10-25", "01:30"]);
+    expect(answer.at).toBe("2026-10-25T00:30:00.000Z");
+  });
+
+  it("gives a planned board's instant in the feed's zone, past midnight and over a clock change", async () => {
+    const planner = new Planner(prague, () => utc(2026, 10, 10, 6, 58));
+    const at = async (date: string, time: string) => (await planner.departures({ stop: "Alpha", date, time })).at;
+    expect(await at("2026-11-10", "07:58")).toBe("2026-11-10T06:58:00.000Z"); // CET, UTC+1
+    expect(await at("2026-11-10", "24:05")).toBe("2026-11-10T23:05:00.000Z"); // 00:05 the next day
+    expect(await at("2026-07-01", "08:00")).toBe("2026-07-01T06:00:00.000Z"); // CEST, UTC+2
+    // 29 Mar: the timetable's 00:00 is 23:00 CET the evening before, so its 03:00 is three hours
+    // later, 03:00 CEST by the clock (which skipped 02:00-03:00), not 03:00 CET.
+    expect(await at("2026-03-29", "03:00")).toBe("2026-03-29T01:00:00.000Z");
   });
 
   it("asks Golemio for the right date after midnight (a board at 24:05 is 00:05 the next day)", async () => {

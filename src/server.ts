@@ -5,7 +5,7 @@
  *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
- *   GET /, /app.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
  *
  * Only node:http, no framework: three routes don't need one. It listens on 127.0.0.1 unless told
  * otherwise, serves a fixed list of files (no paths from the URL reach the file system) and
@@ -23,6 +23,7 @@ const WEB_DIR = join(import.meta.dirname, "..", "web");
 const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
+  "/clock.js": { file: "clock.js", type: "text/javascript; charset=utf-8" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },

@@ -1,5 +1,52 @@
 # Progress log
 
+## 2026-11-30 (scheduled run): the pages take today and now in the feed's zone
+
+Why: next step 2 of 11-26. The server took "today" and "now" in the feed's zone, but the pages
+filled in the form and asked for the board with the device's date and clock in the device's
+zone. A phone still set to London or New York planned for the wrong hour (or the wrong day after
+Prague's midnight), and the board counted "in N min" from a local reading of the server's time.
+
+Done:
+- `web/clock.js` (an ES module both pages import, served at `/clock.js`): `clockIn(instant,
+  zone)` -> `{ date, time }` on the zone's clock with `Intl.DateTimeFormat` (h23, the minute
+  shown, not rounded); `isZone`/`zoneOrDevice` fall back to the device's zone for a zone the
+  browser doesn't know. `web/clock.d.ts` types it for the unit tests.
+- Journey page: the form starts on the device's clock and is filled in again in the feed's zone
+  when `/api/feed` (or a search's `feed`) names it, but never over a date or time from the URL,
+  one typed by hand, or the one a search already ran with. A search in the URL without a date or
+  time waits for the zone. The footer's "ended"/"starts" check and "loaded" time use the zone.
+- Board: asks `/api/feed` once for the zone before its first board for now (a planned board
+  learns it from its own answer), sends now on that clock, and keeps the zone of each answer
+  (a reload may bring a new feed). "Updated" is on the feed's clock.
+- API: `DeparturesResponse.at`, the board's instant (ISO, UTC) from `instantOf`; the board counts
+  down from it instead of reading `date`+`time` in the device's zone.
+
+Verified: typecheck clean; 290 unit tests (7 new in tests/clock.test.ts, 1 new + 2 `at` checks in
+tests/time-zone.test.ts, incl. 24:05 and both daylight-saving days); 60 e2e (Edge) passed, the
+58 of the first version twice in a row. One run of the whole suite once saw "Updated 07:50:12"
+in stop-links' "planned board switches to now" (the 0\d pattern allows 9 s); it passed 5 of 5
+alone and in the next two full runs: load, not this change (that path makes no new request).
+New e2e/feed-zone.e2e.ts runs the browser in America/New_York with Prague in the answers: form at
+00:30 on the 11th, URL search waits, hand edits and a search already made are kept, footer
+"ended" a day earlier than New York thinks, board asks 07:58 and shows "2 min". Mutations, 9 of
+9 caught: form in the device zone, URL search not waiting, hand edits overwritten, a search's
+date overwritten, footer today in the device zone, no refill when the zone arrives, board now in
+the device zone, countdown from local `date`+`time`, "Updated" in the device zone.
+
+Not verified: a real phone set to another zone, and the live PID feed in the browser (the demo
+start was not tried in this unattended run). To check: `node --env-file-if-exists=.env
+dist/bin.js serve --gtfs data/pid`, set the device or the browser's sensors to another zone, open
+/ and /departures?stop=Anděl.
+
+Next steps:
+1. The browser check on the real feed with the Golemio key (covers 2026-11-18, 11-20, 11-21 and
+   this run).
+2. Show times on the two daylight-saving nights as the clock reads them (the timetable's 01:30
+   on 25 Oct is 02:30 by the clock): `wallClock` already does the conversion.
+3. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+
 ## 2026-11-26 (scheduled run): the feed's time zone, and daylight saving
 
 Why: "today" and "now" (a plan or board without `date`/`time`, the CLI's defaults, the "is this

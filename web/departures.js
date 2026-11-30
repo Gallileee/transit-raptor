@@ -2,6 +2,10 @@
 // visible, with "in N min" counted down on the device's clock in between. With ?date=&time= in
 // the address (a link from a journey) it shows the board for that moment instead, and stays.
 // Everything shown comes from the JSON API and is written with textContent, never as HTML.
+// "Now" is the device's clock read in the feed's time zone, so a phone set to another zone
+// still gets the board for now.
+
+import { clockIn, zoneOrDevice } from "./clock.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
@@ -18,10 +22,21 @@ let board;
 let refreshTimer;
 /** A board for another moment ({ date: "YYYY-MM-DD", time: "HH:MM" }), or undefined for now. */
 let planned;
+/** The feed's time zone (FeedInfo.timeZone), once the API has said it. */
+let zone;
 
-const pad = (n) => String(n).padStart(2, "0");
-const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The feed's zone, asked for once before the first board for now; the device's if that fails. */
+async function feedZone() {
+  if (zone === undefined) {
+    try {
+      const response = await fetch("/api/feed");
+      if (response.ok) zone = (await response.json()).timeZone;
+    } catch {
+      // The board's own request says what is wrong; it is tried again on the next refresh.
+    }
+  }
+  return zone;
+}
 
 /** A hex colour from the feed, or undefined (never trusted as arbitrary CSS). */
 function color(hex) {
@@ -76,10 +91,11 @@ async function show(stop, at = undefined) {
   await refresh(stop);
 }
 
-/** Ask for the departures from now (the device's clock), or the planned moment, and draw them. */
+/** Ask for the departures from now (the device's clock in the feed's zone), or the planned moment, and draw them. */
 async function refresh(stop) {
+  if (!planned) await feedZone();
   const now = new Date();
-  const query = new URLSearchParams({ stop, ...(planned ?? { date: isoDate(now), time: clock(now) }) });
+  const query = new URLSearchParams({ stop, ...(planned ?? clockIn(now, zone)) });
   let body;
   try {
     const response = await fetch(`/api/departures?${query}`);
@@ -98,7 +114,8 @@ async function refresh(stop) {
     return;
   }
   input.value = body.stop;
-  const asked = moment(body.date, body.time);
+  if (body.feed?.timeZone) zone = body.feed.timeZone; // after a reload, the new feed's
+  const asked = new Date(body.at); // the board's moment, an instant: no zone to get wrong
   board = {
     stop: body.stop,
     at: now,
@@ -121,16 +138,9 @@ async function refresh(stop) {
     updated.replaceChildren(`Timetable for ${day(body.date)} at ${body.time} · `, live);
   } else {
     const live = { on: " · live delays from PID", error: " · live delays unavailable, timetable times" }[body.live] ?? "";
-    updated.textContent = `Updated ${now.toLocaleTimeString("en-GB")}${live}`;
+    updated.textContent = `Updated ${now.toLocaleTimeString("en-GB", { timeZone: zoneOrDevice(zone) })}${live}`;
     schedule(stop);
   }
-}
-
-/** "2026-11-16", "08:05" -> that minute, local time. */
-function moment(date, time) {
-  const [y, mo, d] = date.split("-").map(Number);
-  const [h, m] = time.split(":").map(Number);
-  return new Date(y, mo - 1, d, h, m);
 }
 
 /** "2026-11-30" -> "30 Nov 2026". */
