@@ -83,7 +83,7 @@ describe("times", () => {
   it("uses those minutes in the CLI and in the API, next to the times they show", () => {
     const journey = { departure: parseTime("08:01:50"), arrival: parseTime("08:12:10"), transfers: 0, legs: [] };
     expect(formatJourney({} as Feed, journey)).toBe("08:01 -> 08:12  (11 min, direct)");
-    expect(journeyJson({} as Loaded, journey)).toMatchObject({ departure: "08:01", arrival: "08:12", minutes: 11 });
+    expect(journeyJson({ clock: formatClock } as Loaded, journey)).toMatchObject({ departure: "08:01", arrival: "08:12", minutes: 11 });
   });
 
   it("handles dates", () => {

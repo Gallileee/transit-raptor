@@ -9,9 +9,9 @@ import { type LiveDeparture, type LiveQuery, liveKey, type Realtime, RealtimeErr
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import {
-  DAY,
+  clockFor,
+  clockSeconds,
   dateIn,
-  formatClock,
   formatDate,
   instantOf,
   localZone,
@@ -19,6 +19,7 @@ import {
   parseClock,
   parseDate,
   type ServiceDate,
+  serviceDayLength,
   serviceSeconds,
   wallClock,
 } from "./time.js";
@@ -45,6 +46,11 @@ export interface Loaded {
   readonly shapes: Shapes;
   /** Which timetable this is: the same for every date loaded from one feed. */
   readonly info: FeedInfo;
+  /**
+   * A time of this date's timetable as the feed's clocks read it ("08:05", "00:10 (+1)"): every
+   * time in an answer goes through it, so the nights the clocks change show the clock's hour.
+   */
+  readonly clock: (seconds: number) => string;
 }
 
 /** The timetable in use, for the page: the dates it covers and when the server loaded it. */
@@ -375,6 +381,7 @@ export class Planner {
         tripById: new Map(feed.trips.map((t) => [t.id, t])),
         shapes,
         info: feedInfo(opened, this.now()),
+        clock: clockFor(date, zoneOf(opened)),
       };
     });
     loading.catch(() => {
@@ -454,8 +461,11 @@ export class Planner {
     const clock = time ? parseClock(time) : undefined;
     const zone = await this.zone();
     const today = this.today(zone);
+    const day = asked ?? today;
+    // A time asked for is read off the clock (on the nights it changes, not the timetable's hour).
+    if (clock !== undefined) return { date: day, at: clockSeconds(day, clock, zone), zone };
     const now = serviceSeconds(this.now(), today, zone);
-    return { date: asked ?? today, at: clock ?? now - (now % 60), zone };
+    return { date: day, at: now - (now % 60), zone };
   }
 
   /** The timetable in use (opening the feed if no request has yet). */
@@ -509,7 +519,7 @@ export class Planner {
             at,
             key: liveKey(trip.id, feed.stops[s]!.id),
             json: {
-              departure: formatClock(at),
+              departure: loaded.clock(at),
               mode: route ? (MODES[route.type] ?? "line") : "line",
               line: route?.shortName || route?.longName || pattern.routeId,
               color: route?.color ?? "",
@@ -551,7 +561,7 @@ export class Planner {
     return {
       stop: stop.name,
       date: formatDate(date),
-      time: formatClock(from),
+      time: loaded.clock(from),
       at: instantOf(date, from, zone).toISOString(),
       departures: departures.slice(0, limit).map((d) => d.json),
       live: state,
@@ -636,7 +646,7 @@ export class Planner {
       from: from.name,
       to: to.name,
       date: formatDate(date),
-      time: formatClock(departAt),
+      time: loaded.clock(departAt),
       stepFree,
       journeys: journeys.map((j) => {
         const json = journeyJson(loaded, j, timetable, known);
@@ -657,7 +667,7 @@ export class Planner {
     const none = { known: new Map<string, LiveDeparture>(), state: "off" as const };
     if (!this.realtime) return none;
     const nowSeconds = serviceSeconds(this.now(), date, zone);
-    if (nowSeconds < 0 || nowSeconds >= DAY) return none; // a journey on another day
+    if (nowSeconds < 0 || nowSeconds >= serviceDayLength(date, zone)) return none; // a journey on another day
     const soon = journeys
       .flatMap((j) => j.legs)
       .filter((l) => l.kind === "ride" && l.departure >= nowSeconds - LIVE_WITHIN && l.departure <= nowSeconds + JOURNEY_HORIZON);
@@ -716,8 +726,8 @@ export function journeyJson(
     return risk;
   });
   return {
-    departure: formatClock(journey.departure),
-    arrival: formatClock(journey.arrival),
+    departure: loaded.clock(journey.departure),
+    arrival: loaded.clock(journey.arrival),
     minutes: minutesBetween(journey.departure, journey.arrival),
     transfers: journey.transfers,
     legs: journey.legs.map((leg, i) => legJson(loaded, leg, timetable, known(leg), atRisk[i]!)),
@@ -767,7 +777,7 @@ export function fallbackFor(
     leg,
     reason: ride.canceled ? "canceled" : "late",
     from,
-    at: formatClock(departAt),
+    at: loaded.clock(departAt),
     journey: best ? journeyJson(loaded, best, timetable, live) : null,
     later: best ? minutesBetween(journey.arrival, best.arrival) : null,
   };
@@ -788,7 +798,7 @@ export function cancelledRides(loaded: Loaded, journeys: Journey[], live: Readon
           line: route?.shortName || route?.longName || leg.routeId,
           headsign: leg.headsign,
           from: stopJson(loaded.feed, leg.from),
-          departure: formatClock(leg.departure),
+          departure: loaded.clock(leg.departure),
         },
       });
     }
@@ -797,13 +807,13 @@ export function cancelledRides(loaded: Loaded, journeys: Journey[], live: Readon
 }
 
 function legJson(
-  { feed, tripById, shapes }: Loaded,
+  { feed, tripById, shapes, clock }: Loaded,
   leg: Leg,
   timetable: Timetable,
   live: LiveDeparture | undefined,
   changeAtRisk: boolean,
 ): LegJson {
-  const times = { departure: formatClock(leg.departure), arrival: formatClock(leg.arrival) };
+  const times = { departure: clock(leg.departure), arrival: clock(leg.arrival) };
   if (leg.kind === "walk") {
     return {
       kind: "walk",
@@ -831,7 +841,7 @@ function legJson(
       if (shape) shaped = cut(shape, onShape(feed, trip, start), onShape(feed, trip, end));
       for (let i = start + 1; i < end; i++) {
         if (!trip.canBoard[i] && !trip.canAlight[i]) continue;
-        passed.push({ ...stopJson(feed, trip.stops[i]!), arrival: formatClock(trip.arrivals[i]!) });
+        passed.push({ ...stopJson(feed, trip.stops[i]!), arrival: clock(trip.arrivals[i]!) });
       }
     }
   }

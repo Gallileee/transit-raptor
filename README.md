@@ -167,7 +167,8 @@ node dist/bin.js departures --gtfs data/pid --stop "Anděl" --limit 8      # the
 
 `--date` and `--time` default to now, read in the feed's time zone (`agency_timezone` in
 `agency.txt`, Europe/Prague for PID; this machine's zone if the feed has none), so a server or a
-CI runner on UTC still plans for Prague's today and now. `--window MIN` (default 60) is how far after `--time`
+CI runner on UTC still plans for Prague's today and now. `--time` and the printed times are the
+clock's, also on the nights it changes (see Limitations). `--window MIN` (default 60) is how far after `--time`
 departures are considered; `--window 0` leaves as early as possible. `--list` prints every
 journey worth taking in the window instead of the best per number of transfers.
 `--step-free` keeps to step-free vehicles, stops and changes. The first run on a feed writes
@@ -391,12 +392,14 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   flag a change at risk, but don't change which journeys are found. A delay is taken to last to
   where one gets off. Journeys of the day before, after midnight, get no live data.
 - No fares.
-- Times are shown as the timetable gives them. GTFS measures them from "noon minus 12 h", which
-  on the two daylight-saving days is 23:00 (March) or 01:00 (October) by the clock: "now", "today"
-  and the times asked of Golemio take that into account, but a time shown before the change on
-  those two nights is the timetable's, an hour off the clock. The pages read the device's clock
-  in the feed's zone, so a phone still set to another zone gets Prague's today and now; in the
-  hour the clocks go back, "now" on the board is the first 02:xx (the timetable's 01:xx).
+- The two nights the clocks change. GTFS measures times from "noon minus 12 h", which on those
+  days is 23:00 (March) or 01:00 (October) by the clock. Every time shown (pages, API, CLI) is
+  converted to what the clock reads, and a time typed in is read off the clock, so on 25 Oct a
+  bus may leave at 02:30 (summer time) and arrive at 02:10 (winter time), 40 minutes later: the
+  minutes are right, but the page doesn't yet say why. A time the clock shows twice (02:30 on
+  25 Oct) is taken as the first; one it skips (02:30 on 29 Mar) as 03:30. The night buses of the
+  day before are moved by that day's real length (23 or 25 hours). The pages read the device's
+  clock in the feed's zone, so a phone still set to another zone gets Prague's today and now.
 - Stops without times in `stop_times.txt` get times between the timed stops around them, by
   the distance travelled (`shape_dist_traveled`, else straight lines): on PID's real times,
   blanked at every other stop, that is 15 s off at the median (p90 43 s). Stops after the last
