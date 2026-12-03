@@ -26,9 +26,12 @@ function minutes(from: number, to: number): string {
   return `${minutesBetween(from, to)} min`;
 }
 
+/** A time as printed: the timetable's by default, or the feed's clock (`clockFor`). */
+type Clock = (seconds: number) => string;
+
 /** `timetable` tells a change that goes out to the street (step-free) from one inside. */
-export function formatLeg(feed: Feed, leg: Leg, timetable?: Timetable): string {
-  const span = `${formatClock(leg.departure)}–${formatClock(leg.arrival)}`;
+export function formatLeg(feed: Feed, leg: Leg, timetable?: Timetable, clock: Clock = formatClock): string {
+  const span = `${clock(leg.departure)}–${clock(leg.arrival)}`;
   if (leg.kind === "walk") {
     const from = feed.stops[leg.from]!;
     const to = feed.stops[leg.to]!;
@@ -47,12 +50,12 @@ export function formatLeg(feed: Feed, leg: Leg, timetable?: Timetable): string {
   return `  ${span}  ${mode} ${name}${towards}: ${stopLabel(feed, leg.from)} -> ${stopLabel(feed, leg.to)} (${stops})`;
 }
 
-export function formatJourney(feed: Feed, journey: Journey, timetable?: Timetable): string {
+export function formatJourney(feed: Feed, journey: Journey, timetable?: Timetable, clock: Clock = formatClock): string {
   const header =
-    `${formatClock(journey.departure)} -> ${formatClock(journey.arrival)}` +
+    `${clock(journey.departure)} -> ${clock(journey.arrival)}` +
     `  (${minutes(journey.departure, journey.arrival)}, ` +
     `${journey.transfers === 0 ? "direct" : `${journey.transfers} transfer${journey.transfers > 1 ? "s" : ""}`})`;
-  return [header, ...journey.legs.map((leg) => formatLeg(feed, leg, timetable))].join("\n");
+  return [header, ...journey.legs.map((leg) => formatLeg(feed, leg, timetable, clock))].join("\n");
 }
 
 /**

@@ -168,11 +168,12 @@ describe("a planner on a machine in another zone", () => {
     expect(await planner.zone()).toBe(PRAGUE);
   });
 
-  it("takes now in the timetable's terms on the day the clocks go back", async () => {
-    // 02:30 CEST, before the change: 01:30 of the timetable (whose 00:00 was 01:00 by the clock).
+  it("takes now on the day the clocks go back, and shows it as the clock does", async () => {
+    // 02:30 CEST, before the change: 01:30 of the timetable (whose 00:00 was 01:00 by the clock),
+    // shown as the clock reads it (tests/clock-change.test.ts has the rest of that night).
     const planner = new Planner(prague, () => utc(2026, 9, 25, 0, 30));
     const answer = await planner.departures({ stop: "Alpha" });
-    expect([answer.date, answer.time]).toEqual(["2026-10-25", "01:30"]);
+    expect([answer.date, answer.time]).toEqual(["2026-10-25", "02:30"]);
     expect(answer.at).toBe("2026-10-25T00:30:00.000Z");
   });
 

@@ -1,5 +1,49 @@
 # Progress log
 
+## 2026-12-03 (scheduled run): the nights the clocks change, as the clock reads them
+
+Why: next step 2 of 11-30. GTFS counts a service day from "noon minus 12 hours", which on the
+two daylight-saving days is 23:00 (29 Mar) or 01:00 (25 Oct) by the clock. Times before the
+change were shown in the timetable's terms, an hour off the clock, and a time typed in was read
+in those terms too. Looking closer turned up a real bug as well: the night buses of the day
+before were moved by 24 hours into the next day, but the day before a change is 23 or 25 hours
+long, so on those two mornings every night bus from the evening before ran an hour early (March,
+at times the clock never shows) or late (October).
+
+Done:
+- time.ts: `serviceDayLength`, `clockFor(date, zone)` (a time of the day's timetable -> "02:30",
+  "(+1)"/"(-1)" for another date, plain arithmetic when no clock change is within a day before
+  and two after, `Intl` around a change) and `clockSeconds` (a time read off the clock -> the
+  timetable's seconds; a time shown twice is the first, a skipped one is the hour after, as
+  JavaScript's Date reads it).
+- gtfs.ts `feedForDate`: the day before's trips are moved by its real length in the feed's zone.
+- service.ts: `Loaded.clock` turns every time of an answer (journeys, legs, passed stops, the
+  way on, avoided rides, boards, the echoed `time`) into the clock's; `when` reads `time` off the
+  clock; live delays for journeys use the day's real length (the 25th hour on 24 Oct counts).
+- CLI: `--time` read off the clock, journeys printed on it (`formatJourney`/`formatLeg` take a
+  clock, the timetable's by default).
+
+Verified: typecheck clean; 306 unit tests (16 new in tests/clock-change.test.ts on a copy of the
+test feed running all year in Prague's zone with an EARLY bus at 01:30-02:10 and a NIGHT bus at
+26:40-27:40), also with the machine in UTC, Los Angeles and Tokyo; 60 e2e (Edge) passed.
+Mutations, 17 of 17 caught (24-hour shift, request time on the timetable, each kind of time in
+the answer on the timetable, second of a repeated time, skipped time an hour early, the slow
+path dropping the day, the fast path on change days or ignoring a change before or after, CLI
+input and output, the 24-hour live horizon). Screenshots via a temporary Playwright spec (deleted)
+on that feed for 25 Oct at 02:00: the journey "02:30 → 02:10, 40 min", the board "02:30 30 min,
+02:40 40 min" on desktop and at 375 px. (preview_start was declined in this unattended run.)
+
+Not verified: the real PID feed on a change night (the downloaded feed doesn't reach 28 Mar
+2027; a feed published around then would).
+
+Next steps:
+1. Say why on the page: on a change night a journey like "02:30 → 02:10" needs a note ("clocks
+   go back at 03:00: 02:10 is winter time"); the API could flag the times after the change.
+2. The browser check on the real feed with the Golemio key (covers 2026-11-18, 11-20, 11-21 and
+   11-30).
+3. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+
 ## 2026-11-30 (scheduled run): the pages take today and now in the feed's zone
 
 Why: next step 2 of 11-26. The server took "today" and "now" in the feed's zone, but the pages

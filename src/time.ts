@@ -166,6 +166,58 @@ export function instantOf(date: ServiceDate, seconds: number, zone: string): Dat
 }
 
 /**
+ * How long a service day is, in seconds: 86 400, but 82 800 for the day before the clocks go
+ * forward and 90 000 for the day before they go back (its 24:00:00 is the next day's 00:00:00).
+ */
+export function serviceDayLength(date: ServiceDate, zone: string): number {
+  return (serviceDayStart(addDays(date, 1), zone) - serviceDayStart(date, zone)) / 1000;
+}
+
+const HOUR_MS = 3600 * 1000;
+
+/**
+ * Turns times of `date`'s service day into what `zone`'s clock reads then: "08:05", with
+ * "(+1)" for the next date and "(-1)" for the one before, like `formatClock`. On an ordinary
+ * day the two agree. Around a clock change they don't: on 25 Oct 2026 in Prague the timetable's
+ * 01:30 is 02:30 by the clock (summer time, before the change) and its 02:30 is 02:30 again
+ * (winter time); on 29 Mar its 01:30 is 00:30.
+ */
+export function clockFor(date: ServiceDate, zone: string): (seconds: number) => string {
+  const start = serviceDayStart(date, zone);
+  const offset = zoneOffset(start, zone);
+  // No clock change from a day before to two days after: plain arithmetic, as fast as
+  // formatClock (a journey list formats thousands of times).
+  if (zoneOffset(start - 24 * HOUR_MS, zone) === offset && zoneOffset(start + 48 * HOUR_MS, zone) === offset) {
+    const shift = (start + offset * 1000 - Date.UTC(date.year, date.month - 1, date.day)) / 1000;
+    return (seconds) => formatClock(seconds + shift);
+  }
+  const midnight = Date.UTC(date.year, date.month - 1, date.day);
+  return (seconds) => {
+    const clock = clockIn(start + seconds * 1000, zone);
+    const day = (Date.UTC(clock.date.year, clock.date.month - 1, clock.date.day) - midnight) / (DAY * 1000);
+    return formatClock(day * DAY + clock.seconds);
+  };
+}
+
+/**
+ * A time as one reads it off `zone`'s clock on `date` ("02:30" -> 2.5 hours; past 24:00 is the
+ * next date's clock) -> seconds of `date`'s service day. A time the clock skips (02:30 when it
+ * goes from 02:00 to 03:00) is taken as the same hour after the change, 03:30, as JavaScript's
+ * Date does; a time it shows twice (02:30 when it goes back from 03:00 to 02:00) as the first.
+ */
+export function clockSeconds(date: ServiceDate, seconds: number, zone: string): number {
+  const local = Date.UTC(date.year, date.month - 1, date.day) + seconds * 1000;
+  // Zones change their clocks at most once in two days: the offset is one of these two.
+  const before = zoneOffset(local - 24 * HOUR_MS, zone);
+  const after = zoneOffset(local + 24 * HOUR_MS, zone);
+  const fits = [before, after]
+    .map((offset) => local - offset * 1000)
+    .filter((instant) => instant + zoneOffset(instant, zone) * 1000 === local);
+  const instant = fits.length > 0 ? Math.min(...fits) : local - before * 1000;
+  return (instant - serviceDayStart(date, zone)) / 1000;
+}
+
+/**
  * A time of `date`'s service day as `zone`'s clock reads it, "2026-11-10T08:05:00": the form
  * Golemio's timeFrom takes. 24:20:00 is the next day's 00:20.
  */

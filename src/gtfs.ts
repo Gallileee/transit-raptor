@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readCsv } from "./csv.js";
 import { distanceMetres } from "./geo.js";
-import { addDays, DAY, dateKey, isTimeZone, parseDate, parseTime, type ServiceDate, weekday } from "./time.js";
+import { addDays, dateKey, isTimeZone, localZone, parseDate, parseTime, serviceDayLength, type ServiceDate, weekday } from "./time.js";
 
 export class FeedError extends Error {}
 
@@ -533,17 +533,20 @@ export async function compileFeed(dir: string): Promise<CompiledFeed> {
 
 /**
  * Cut one service date out of a compiled feed: the trips running that day, plus the trips of
- * the previous day still running after midnight, shifted by a day. Trips of that day share
- * the feed's stop-time arrays (no copy); only the shifted ones get arrays of their own.
+ * the previous day still running after midnight, shifted by that day's length (in the feed's
+ * zone: 23 or 25 hours when the clocks change that night). Trips of that day share the feed's
+ * stop-time arrays (no copy); only the shifted ones get arrays of their own.
  */
-export function feedForDate(compiled: CompiledFeed, date: ServiceDate): Feed {
+export function feedForDate(compiled: CompiledFeed, date: ServiceDate, zone = compiled.timeZone ?? localZone()): Feed {
   const today = servicesOn(compiled.calendar, date);
-  const yesterday = servicesOn(compiled.calendar, addDays(date, -1));
+  const before = addDays(date, -1);
+  const yesterday = servicesOn(compiled.calendar, before);
+  const dayBefore = -serviceDayLength(before, zone);
   const { columns } = compiled;
   const trips: Trip[] = [];
   for (const meta of compiled.trips) {
     const offsets: number[] = [];
-    if (yesterday.has(meta.serviceId)) offsets.push(-DAY);
+    if (yesterday.has(meta.serviceId)) offsets.push(dayBefore);
     if (today.has(meta.serviceId)) offsets.push(0);
     if (offsets.length === 0) continue;
     if (meta.error) throw new FeedError(meta.error);

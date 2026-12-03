@@ -17,7 +17,7 @@ import { createAppServer } from "./server.js";
 import { GolemioRealtime } from "./realtime.js";
 import { Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
-import { dateIn, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
+import { clockFor, clockSeconds, dateIn, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
 import { buildTimetable } from "./timetable.js";
 
 const USAGE = `Usage:
@@ -162,7 +162,8 @@ async function run(argv: string[], io: Io): Promise<number> {
     throw new UsageError("--window must be a whole number of minutes from 0 to 1440");
   }
   const nowSeconds = serviceSeconds(now, today, zone);
-  const departAt = values.time ? parseClock(values.time) : nowSeconds - (nowSeconds % 60);
+  // --time is read off the clock, as the journeys are printed.
+  const departAt = values.time ? clockSeconds(date, parseClock(values.time), zone) : nowSeconds - (nowSeconds % 60);
   const from = resolve(index, values.from, "--from");
   const to = resolve(index, values.to, "--to");
 
@@ -184,7 +185,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     return 1;
   }
   io.out(`${from.name} -> ${to.name}, ${formatDate(date)}`);
-  for (const journey of journeys) io.out(`\n${formatJourney(feed, journey, timetable)}`);
+  for (const journey of journeys) io.out(`\n${formatJourney(feed, journey, timetable, clockFor(date, zone))}`);
   return 0;
 }
 
