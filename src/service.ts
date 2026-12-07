@@ -9,6 +9,7 @@ import { type LiveDeparture, type LiveQuery, liveKey, type Realtime, RealtimeErr
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import {
+  clockChangeBetween,
   clockFor,
   clockSeconds,
   dateIn,
@@ -18,6 +19,7 @@ import {
   minutesBetween,
   parseClock,
   parseDate,
+  type ClockChange,
   type ServiceDate,
   serviceDayLength,
   serviceSeconds,
@@ -51,6 +53,8 @@ export interface Loaded {
    * time in an answer goes through it, so the nights the clocks change show the clock's hour.
    */
   readonly clock: (seconds: number) => string;
+  /** The clock change between two times of this date's timetable, if there is one. */
+  readonly clockChange: (from: number, to: number) => ClockChange | undefined;
 }
 
 /** The timetable in use, for the page: the dates it covers and when the server loaded it. */
@@ -178,6 +182,11 @@ export interface JourneyJson {
   arrival: string;
   minutes: number;
   transfers: number;
+  /**
+   * The clocks change during the journey (two nights a year): "03:00" becomes "02:00" in
+   * October, so it can arrive at an earlier hour than it leaves. Otherwise null.
+   */
+  clockChange: { before: string; after: string; minutes: number } | null;
   legs: LegJson[];
   /** Live, only when a change is at risk: how to go on if it is missed. */
   fallback?: FallbackJson;
@@ -382,6 +391,7 @@ export class Planner {
         shapes,
         info: feedInfo(opened, this.now()),
         clock: clockFor(date, zoneOf(opened)),
+        clockChange: (from: number, to: number) => clockChangeBetween(date, from, to, zoneOf(opened)),
       };
     });
     loading.catch(() => {
@@ -702,6 +712,10 @@ function point(feed: Feed, index: number): LatLon {
   return [s.lat, s.lon];
 }
 
+function clockChangeJson(change: ClockChange | undefined): JourneyJson["clockChange"] {
+  return change ? { before: change.before, after: change.after, minutes: change.minutes } : null;
+}
+
 export function journeyJson(
   loaded: Loaded,
   journey: Journey,
@@ -730,6 +744,7 @@ export function journeyJson(
     arrival: loaded.clock(journey.arrival),
     minutes: minutesBetween(journey.departure, journey.arrival),
     transfers: journey.transfers,
+    clockChange: clockChangeJson(loaded.clockChange(journey.departure, journey.arrival)),
     legs: journey.legs.map((leg, i) => legJson(loaded, leg, timetable, known(leg), atRisk[i]!)),
   };
 }

@@ -223,6 +223,13 @@ select:focus-visible,
   font-size: 0.85rem;
 }
 
+/* The night the clocks change: why "02:30 → 02:10" takes 40 minutes. */
+.journey .clock-note {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .legs {
   list-style: none;
   padding: 0;

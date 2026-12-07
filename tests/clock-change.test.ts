@@ -219,6 +219,15 @@ describe("a planner on the nights the clocks change", () => {
     expect(ride.kind === "ride" && ride.passed.map((s) => s.arrival)).toEqual(["02:10"]);
   });
 
+  it("says which journeys the clocks change during", async () => {
+    const back = await planner.plan({ from: "Alpha", to: "Delta", date: "2026-10-25", time: "02:00", window: 15 });
+    const early = back.journeys.find((j) => j.departure === "02:30" && j.arrival === "02:10");
+    expect(early?.clockChange).toEqual({ before: "03:00", after: "02:00", minutes: -60 });
+    const day = await planner.plan({ from: "Alpha", to: "Delta", date: "2026-10-24", time: "08:00", window: 0 });
+    expect(day.journeys.length).toBeGreaterThan(0);
+    for (const journey of day.journeys) expect(journey.clockChange).toBeNull();
+  });
+
   it("counts the board's minutes over the repeated hour", async () => {
     const board = await planner.departures({ stop: "Alpha", date: "2026-10-25", time: "02:00", limit: 2 });
     expect(board.at).toBe("2026-10-25T00:00:00.000Z");
