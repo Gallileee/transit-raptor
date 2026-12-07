@@ -1,5 +1,33 @@
 # Progress log
 
+## 2026-12-07 (scheduled run): the page says why "02:30 → 02:10" takes 40 minutes
+
+Why: next step 1 of 12-03. On 25 Oct a journey can leave at 02:30 summer time and arrive at
+02:10 winter time; the minutes were right, but nothing said why the times went backwards.
+
+Done:
+- time.ts: `clockChangeBetween(date, from, to, zone)` -> `{ at, before, after, minutes }` or
+  undefined: equal offsets at both ends mean none (one lookup each), otherwise a bisection to the
+  second. A journey that only starts or ends at the change has none; a change at midnight
+  (Santiago) reads "00:00", not "00:00 (+1)".
+- service.ts: `Loaded.clockChange`, and every journey of `/api/plan` has `clockChange`
+  (`{ before, after, minutes }` or null).
+- Page: one sentence under the journey's title ("The clocks go back from 03:00 to 02:00 during
+  this journey, so it takes an hour longer than its times suggest."; forward: "an hour less").
+  Screenshot: docs/clock-change-note.png.
+
+Verified: typecheck clean; 313 unit tests (7 new), also with the machine in UTC, Los Angeles and
+Tokyo; 64 e2e (Edge, 2 new); 11/11 mutants caught. Screenshots at 1440 and 375 px from the built
+server on an all-year Prague copy of the test feed, 25 Oct at 02:00.
+
+Next steps:
+1. The command line and the departures board say it too (`formatJourney` under the journey; the
+   board, when its window crosses the change).
+2. The browser check on the real feed with the Golemio key (covers 2026-11-18, 11-20, 11-21 and
+   11-30).
+3. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+
 ## 2026-12-03 (scheduled run): the nights the clocks change, as the clock reads them
 
 Why: next step 2 of 11-30. GTFS counts a service day from "noon minus 12 hours", which on the

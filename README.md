@@ -213,7 +213,9 @@ keeps the two most recently used dates in memory, and serves:
   street from `shapes.txt` when `shape` is true, otherwise straight between the stops passed)
   and, per ride, `access`: `yes` (vehicle and both stops marked step-free), `no`
   or `unknown`. The step-free timetable of a date is built on its first use (~0.4 s) and kept.
-  `feed` says which timetable answered (as `/api/feed`), so the page notices a reload.
+  `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
+  journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
+  "after":"02:00","minutes":-60}`.
 - `GET /api/stops?q=TEXT[&date=]`: stop names for the suggestions.
 - `/departures?stop=NAME`: a departures board, like the one at a stop: time, minutes to go,
   line (in its colour), direction and platform for every platform of the stop. It asks again
@@ -396,7 +398,9 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   days is 23:00 (March) or 01:00 (October) by the clock. Every time shown (pages, API, CLI) is
   converted to what the clock reads, and a time typed in is read off the clock, so on 25 Oct a
   bus may leave at 02:30 (summer time) and arrive at 02:10 (winter time), 40 minutes later: the
-  minutes are right, but the page doesn't yet say why. A time the clock shows twice (02:30 on
+  minutes are right, and the page says why under the journey ("The clocks go back from 03:00
+  to 02:00 during this journey, so it takes an hour longer than its times suggest."; the
+  command line and the departures board don't yet). A time the clock shows twice (02:30 on
   25 Oct) is taken as the first; one it skips (02:30 on 29 Mar) as 03:30. The night buses of the
   day before are moved by that day's real length (23 or 25 hours). The pages read the device's
   clock in the feed's zone, so a phone still set to another zone gets Prague's today and now.
