@@ -199,6 +199,47 @@ export function clockFor(date: ServiceDate, zone: string): (seconds: number) => 
   };
 }
 
+/** A moment the clocks change, inside a stretch of a service day. */
+export interface ClockChange {
+  /** When, in seconds of the service day. */
+  at: number;
+  /** The time the clock reaches ("03:00" when it goes back, "02:00" when it goes forward)... */
+  before: string;
+  /** ...and the time it shows instead ("02:00", "03:00"). */
+  after: string;
+  /** How far it moves: -60 back, 60 forward. */
+  minutes: number;
+}
+
+/**
+ * The clock change between two times of `date`'s service day, if there is one: a journey over
+ * it reads "02:30 → 02:10" by the clock (October) or takes an hour more than it seems (March).
+ * A journey that only starts or ends at the change reads on one clock, so it has none.
+ */
+export function clockChangeBetween(date: ServiceDate, from: number, to: number, zone: string): ClockChange | undefined {
+  const start = serviceDayStart(date, zone);
+  const offsetAt = (seconds: number) => zoneOffset(start + seconds * 1000, zone);
+  const first = offsetAt(from);
+  const last = offsetAt(to);
+  if (first === last) return undefined; // zones change at most once in a day
+  // The first second on the new clock: offsetAt(low) is the old offset, offsetAt(high) the new.
+  let low = from;
+  let high = to;
+  while (high - low > 1) {
+    const mid = Math.floor((low + high) / 2);
+    if (offsetAt(mid) === first) low = mid;
+    else high = mid;
+  }
+  if (high === to) return undefined; // the journey ends at the change
+  const read = (seconds: number) => clockIn(start + seconds * 1000, zone).seconds;
+  return {
+    at: high,
+    before: formatClock((read(low) + 1) % DAY), // the old clock's last second, plus one: 24:00 is 00:00
+    after: formatClock(read(high)),
+    minutes: (last - first) / 60,
+  };
+}
+
 /**
  * A time as one reads it off `zone`'s clock on `date` ("02:30" -> 2.5 hours; past 24:00 is the
  * next date's clock) -> seconds of `date`'s service day. A time the clock skips (02:30 when it

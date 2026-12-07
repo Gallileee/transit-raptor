@@ -14,7 +14,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
 import type { LiveDeparture, LiveQuery, Realtime } from "../src/realtime.js";
 import { Planner } from "../src/service.js";
-import { clockFor, clockSeconds, formatClock, instantOf, parseDate, serviceDayLength } from "../src/time.js";
+import { clockChangeBetween, clockFor, clockSeconds, formatClock, instantOf, parseDate, serviceDayLength } from "../src/time.js";
 
 const PRAGUE = "Europe/Prague";
 const MINI = join(import.meta.dirname, "fixtures", "mini");
@@ -155,6 +155,42 @@ describe("times read off the clock", () => {
         expect(clock(clockSeconds(day, typed, PRAGUE))).toBe(formatClock(typed));
       }
     }
+  });
+});
+
+describe("a clock change during a journey", () => {
+  const change = (date: string, from: number, to: number, zone = PRAGUE) =>
+    clockChangeBetween(parseDate(date), h(from), h(to), zone);
+
+  it("is found when the clocks go back, with the hour they go back from and to", () => {
+    // The timetable's 01:30-02:10 on 25 Oct: 02:30 summer time to 02:10 winter time.
+    expect(change("2026-10-25", 1.5, 2 + 10 / 60)).toEqual({ at: h(2), before: "03:00", after: "02:00", minutes: -60 });
+  });
+
+  it("is found when the clocks go forward", () => {
+    // The timetable's 02:50-03:10 on 29 Mar: 01:50 to 03:10 by the clock.
+    expect(change("2026-03-29", 2 + 50 / 60, 3 + 10 / 60)).toEqual({ at: h(3), before: "02:00", after: "03:00", minutes: 60 });
+  });
+
+  it("is found for the day before's night bus, past its 24:00", () => {
+    expect(change("2026-10-24", 26 + 40 / 60, 27 + 40 / 60)).toEqual({ at: h(27), before: "03:00", after: "02:00", minutes: -60 });
+  });
+
+  it("reads 00:00 where the clocks change at midnight", () => {
+    // Santiago goes from 23:59:59 to 01:00 on 6 Sep 2026: 5 Sep's 24:00.
+    expect(change("2026-09-05", 23.5, 24.5, "America/Santiago")).toEqual({ at: h(24), before: "00:00", after: "01:00", minutes: 60 });
+  });
+
+  it("isn't there for a journey that ends or starts at the change", () => {
+    expect(change("2026-10-25", 0, 2)).toBeUndefined();
+    expect(change("2026-10-25", 2, 3)).toBeUndefined();
+  });
+
+  it("isn't there on an ordinary day, or where the clocks never change", () => {
+    expect(change("2026-11-10", 0, 30)).toBeUndefined();
+    expect(change("2026-10-24", 8, 24)).toBeUndefined();
+    expect(change("2026-10-25", 0, 30, "UTC")).toBeUndefined();
+    expect(change("2026-10-25", 0, 30, "Asia/Tokyo")).toBeUndefined();
   });
 });
 
