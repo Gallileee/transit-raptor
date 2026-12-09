@@ -1,0 +1,43 @@
+# Changelog
+
+## 0.8.0 (2026-12-09)
+
+The first tagged release. It covers everything since 0.7.0 (14 Nov): live data from PID,
+a departures board, and correct times in any time zone, on the two nights the clocks change too.
+
+### Departures and live data
+- A departures board: page (`/departures`), API (`/api/departures`) and CLI (`departures`).
+  A journey's stops link to their board at that time.
+- Live delays from Golemio (with `GOLEMIO_API_KEY`) on the board and in journeys, past
+  Golemio's 100-departure cap. Trains show their track from live data.
+- A change at risk is flagged when the vehicle before is late. Journeys are planned around
+  trips that live data say are cancelled, and a fallback journey shows how to go on if a change
+  is missed or a ride is cancelled. On the map: the way on is drawn dotted, cancelled rides
+  faded, and the change at risk has a ring ("Show stop on map" zooms to it).
+
+### Time zones and clock changes
+- "Today" and "now" are taken in the feed's time zone, by the server and by the pages, so a
+  phone set to another zone gets Prague's date and time.
+- On the nights the clocks change, every time is shown and read as the clock shows it, and the
+  previous day's night buses keep their real times (they were an hour off on both mornings).
+- A journey during which the clocks change says so: `clockChange` in `/api/plan` and a note
+  on the page ("The clocks go back from 03:00 to 02:00 during this journey, ...").
+
+### Journeys and stations
+- The stops a ride passes, walks between a station's entrances, never two walks in a row, and
+  "out one entrance and in another" for step-free changes through the street.
+- Times are interpolated for stops the feed gives none, and metro platform codes are filled in
+  from track names.
+- A new feed loads into a running server without a restart. The page shows which timetable is
+  in use and warns about dates outside it.
+
+### Tooling
+- Playwright browser tests, a faster planner, and `npm run compare-journeys`, a regression
+  check of journeys on the real feed against another git ref.
+
+## 0.1.0 to 0.7.0 (9 to 14 Nov 2026)
+
+Milestones 1 to 6 and the feed cache: RAPTOR on GTFS with a CLI, changes inside stations
+from `pathways.txt`, rRAPTOR over a departure window, a web page with a map and JSON API,
+step-free journeys, rides drawn along the street from `shapes.txt`, and a binary cache of the
+compiled feed. These versions weren't tagged.
