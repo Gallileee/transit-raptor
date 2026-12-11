@@ -9,7 +9,7 @@
  * Exit codes: 0 = journeys (stops, departures) found, 1 = none, 2 = bad input or feed.
  */
 import { parseArgs } from "node:util";
-import { coverageNote, formatJourney } from "./format.js";
+import { clockChangeText, coverageNote, formatJourney } from "./format.js";
 import { defaultCacheDir, openFeed } from "./cache.js";
 import { FeedError, feedForDate } from "./gtfs.js";
 import { type Journey, plan, profile } from "./raptor.js";
@@ -17,7 +17,7 @@ import { createAppServer } from "./server.js";
 import { GolemioRealtime } from "./realtime.js";
 import { Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
-import { clockFor, clockSeconds, dateIn, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
+import { clockChangeBetween, clockFor, clockSeconds, dateIn, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
 import { buildTimetable } from "./timetable.js";
 
 const USAGE = `Usage:
@@ -185,7 +185,11 @@ async function run(argv: string[], io: Io): Promise<number> {
     return 1;
   }
   io.out(`${from.name} -> ${to.name}, ${formatDate(date)}`);
-  for (const journey of journeys) io.out(`\n${formatJourney(feed, journey, timetable, clockFor(date, zone))}`);
+  const clock = clockFor(date, zone);
+  for (const journey of journeys) {
+    const change = clockChangeBetween(date, journey.departure, journey.arrival, zone);
+    io.out(`\n${formatJourney(feed, journey, timetable, clock, change)}`);
+  }
   return 0;
 }
 
@@ -238,6 +242,7 @@ async function departures(planner: Planner, io: Io, request: Parameters<Planner[
   }
   const live = answer.live === "on" ? " (live)" : answer.live === "error" ? " (live delays unavailable)" : "";
   io.out(`Departures from ${answer.stop}, ${answer.date} ${answer.time}${live}`);
+  if (answer.clockChange) io.out(clockChangeText(answer.clockChange, "departures"));
   const width = Math.max(...answer.departures.map((d) => `${d.mode} ${d.line}`.length));
   for (const d of answer.departures) {
     const platform = d.platform ? `  (platform ${d.platform})` : "";

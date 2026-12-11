@@ -1,7 +1,7 @@
 // The page: a search form, a list of journeys, and the selected one on a Leaflet map.
 // Everything shown comes from the JSON API and is written with textContent, never as HTML.
 
-import { clockIn, zoneOrDevice } from "./clock.js";
+import { clockChangeText, clockIn, zoneOrDevice } from "./clock.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
@@ -269,17 +269,6 @@ function stopName(stop) {
   return stop.platform ? `${stop.name} (${stop.platform})` : stop.name;
 }
 
-/**
- * Two nights a year a journey's times are read on two clocks: "02:30 → 02:10" in October.
- * The minutes in the title are the real ones; this says why the times don't add up.
- */
-function clockChangeText({ before, after, minutes }) {
-  const amount = Math.abs(minutes) === 60 ? "an hour" : `${Math.abs(minutes)} minutes`;
-  return minutes < 0
-    ? `The clocks go back from ${before} to ${after} during this journey, so it takes ${amount} longer than its times suggest.`
-    : `The clocks go forward from ${before} to ${after} during this journey, so it takes ${amount} less than its times suggest.`;
-}
-
 function journeyItem(journey, index) {
   const item = el("li", "journey");
   item.tabIndex = 0;
@@ -291,7 +280,7 @@ function journeyItem(journey, index) {
   const changes = journey.transfers === 0 ? "direct" : `${journey.transfers} change${journey.transfers > 1 ? "s" : ""}`;
   title.append(el("span", "meta", `${journey.minutes} min · ${changes}`));
   item.append(title);
-  if (journey.clockChange) item.append(el("p", "clock-note", clockChangeText(journey.clockChange)));
+  if (journey.clockChange) item.append(el("p", "clock-note", clockChangeText(journey.clockChange, "journey")));
 
   const legs = el("ol", "legs");
   for (const leg of journey.legs) {

@@ -223,8 +223,9 @@ select:focus-visible,
   font-size: 0.85rem;
 }
 
-/* The night the clocks change: why "02:30 → 02:10" takes 40 minutes. */
-.journey .clock-note {
+/* The night the clocks change: why "02:30 → 02:10" takes 40 minutes, or a board's times jump back. */
+.journey .clock-note,
+.board .clock-note {
   margin: 0 0 6px;
   font-size: 0.85rem;
   color: var(--muted);

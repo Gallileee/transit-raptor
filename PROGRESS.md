@@ -1,5 +1,35 @@
 # Progress log
 
+## 2026-12-11 (scheduled run): the command line and the board say when the clocks change
+
+Why: next step 1 of 12-07. The page explained "02:30 → 02:10, 40 min", but `plan` printed the
+same journey without a word, and a board on 25 Oct at 02:00 listed 02:30, 02:40 and then 02:20
+"in 80 min" with nothing to say why the times went back.
+
+Done:
+- format.ts: `clockChangeText(change, "journey" | "departures")`; `formatJourney` takes the
+  change and prints it under the header. cli.ts passes `clockChangeBetween` for each journey.
+- service.ts: `DeparturesResponse.clockChange` (null, or the change between the board's time and
+  its departures: the last, or a late vehicle looked back at before it).
+- CLI `departures` prints the sentence under its heading; the board shows it in `#clock-note`
+  and hides it again when a refresh has none. The page's sentence moved to `web/clock.js`,
+  shared by both pages; a unit test keeps it equal to the CLI's.
+- Found on the way: the night bus "02:40 -> 02:40 (60 min)" crosses the change too, so the
+  existing CLI test now expects the line.
+
+Verified: typecheck clean; 318 unit tests (5 new), also with TZ=UTC; 64 e2e (Edge, 2 new);
+11/11 mutants caught (two board ones survived first: an empty `<p>` has no box, so
+`toBeHidden` passed without the `hidden` attribute; the test now checks the property).
+Screenshots at 1440 and 375 px from the built server on an all-year Prague copy of the test
+feed with one more bus after the change (docs/board-clock-change.png).
+
+Next steps:
+1. The browser check on the real feed with the Golemio key (covers 2026-11-18, 11-20, 11-21,
+   11-30 and the clock-change notes).
+2. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+3. A favicon: the pages have none, so every load logs a 404 for /favicon.ico.
+
 ## 2026-12-07 (scheduled run): the page says why "02:30 → 02:10" takes 40 minutes
 
 Why: next step 1 of 12-03. On 25 Oct a journey can leave at 02:30 summer time and arrive at

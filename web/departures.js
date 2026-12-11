@@ -5,7 +5,7 @@
 // "Now" is the device's clock read in the feed's time zone, so a phone set to another zone
 // still gets the board for now.
 
-import { clockIn, zoneOrDevice } from "./clock.js";
+import { clockChangeText, clockIn, zoneOrDevice } from "./clock.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
@@ -13,6 +13,7 @@ const input = $("stop");
 const status = $("status");
 const table = $("departures");
 const suggestionsBox = $("suggestions");
+const clockNote = $("clock-note");
 
 const REFRESH_MS = 30_000;
 const TICK_MS = 15_000;
@@ -103,6 +104,7 @@ async function refresh(stop) {
     if (!response.ok) {
       board = undefined;
       table.hidden = true;
+      clockNote.hidden = true;
       setStatus(body.error ?? `Error ${response.status}`, true);
       showSuggestions(body.suggestions ?? []);
       return;
@@ -125,6 +127,9 @@ async function refresh(stop) {
     departures: body.departures.map((d) => ({ ...d, time: new Date(asked.getTime() + d.expectedMinutes * 60_000) })),
   };
   draw();
+  // The nights the clocks change: rows after the change read an hour earlier (or later).
+  clockNote.hidden = !body.clockChange;
+  clockNote.textContent = body.clockChange ? clockChangeText(body.clockChange, "departures") : "";
   const later = planned ? ` after ${body.time} on ${day(body.date)}` : " in the next 2 hours";
   setStatus(body.departures.length === 0 ? `No departures from ${body.stop}${later}.` : "");
   const updated = $("updated");

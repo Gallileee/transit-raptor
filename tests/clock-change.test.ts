@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { main } from "../src/cli.js";
+import { clockChangeText } from "../src/format.js";
 import type { LiveDeparture, LiveQuery, Realtime } from "../src/realtime.js";
 import { Planner } from "../src/service.js";
 import { clockChangeBetween, clockFor, clockSeconds, formatClock, instantOf, parseDate, serviceDayLength } from "../src/time.js";
@@ -260,6 +261,18 @@ describe("a planner on the nights the clocks change", () => {
     expect(fake.asked.map((q) => q.from)).toEqual(["2026-10-25T00:05:00"]);
   });
 
+  it("says when the clocks change between the board's time and its last departure", async () => {
+    // 02:30 and 02:40 are both summer time; the third departure is after 03:00 goes back to 02:00.
+    const two = await planner.departures({ stop: "Alpha", date: "2026-10-25", time: "02:00", limit: 2 });
+    expect(two.clockChange).toBeNull();
+    const three = await planner.departures({ stop: "Alpha", date: "2026-10-25", time: "02:00", limit: 3, window: 600 });
+    expect(three.departures).toHaveLength(3);
+    expect(three.clockChange).toEqual({ before: "03:00", after: "02:00", minutes: -60 });
+    const day = await planner.departures({ stop: "Alpha", date: "2026-10-24", time: "08:00" });
+    expect(day.departures.length).toBeGreaterThan(0);
+    expect(day.clockChange).toBeNull();
+  });
+
   it("reads a time the clock skips as the hour after, and says so", async () => {
     const board = await planner.departures({ stop: "Alpha", date: "2026-03-29", time: "02:30", limit: 1 });
     expect([board.time, board.at]).toEqual(["03:30", "2026-03-29T01:30:00.000Z"]);
@@ -273,10 +286,51 @@ describe("the command line on the night the clocks go back", () => {
     const io = { out: (l: string) => out.push(l), err: () => {}, now: () => utc(2026, 10, 10, 12) };
     const args = ["plan", "--gtfs", pragueAllYear(), "--from", "Alpha", "--to", "Delta", "--date", "2026-10-25"];
     expect(await main([...args, "--time", "02:35", "--window", "0", "--no-cache"], io)).toBe(0);
-    expect(out.join("\n").split("\n").slice(1, 4)).toEqual([
+    expect(out.join("\n").split("\n").slice(1, 5)).toEqual([
       "",
       "02:40 -> 02:40  (60 min, direct)",
+      "  The clocks go back from 03:00 to 02:00 during this journey, so it takes an hour longer than its times suggest.",
       "  02:40–02:40  bus 905 towards Delta, Náměstí: Alpha -> Delta, Náměstí (2 stops)",
     ]);
+  });
+
+  it("says under a journey that the clocks go back during it", async () => {
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: () => {}, now: () => utc(2026, 10, 10, 12) };
+    const args = ["plan", "--gtfs", pragueAllYear(), "--from", "Alpha", "--to", "Delta", "--date", "2026-10-25"];
+    expect(await main([...args, "--time", "02:00", "--window", "15", "--no-cache"], io)).toBe(0);
+    expect(out.join("\n").split("\n").slice(1, 4)).toEqual([
+      "",
+      "02:30 -> 02:10  (40 min, direct)",
+      "  The clocks go back from 03:00 to 02:00 during this journey, so it takes an hour longer than its times suggest.",
+    ]);
+  });
+
+  it("says on a departures list that the clocks go back during it", async () => {
+    const out: string[] = [];
+    const io = { out: (l: string) => out.push(l), err: () => {}, now: () => utc(2026, 10, 10, 12) };
+    const args = ["departures", "--gtfs", pragueAllYear(), "--stop", "Alpha", "--date", "2026-10-25", "--time", "02:00"];
+    expect(await main([...args, "--limit", "3", "--window", "600", "--no-cache"], io)).toBe(0);
+    expect(out.slice(0, 2)).toEqual([
+      "Departures from Alpha, 2026-10-25 02:00",
+      "The clocks go back from 03:00 to 02:00 during these departures, so times after the change are an hour earlier on the clock.",
+    ]);
+    out.length = 0;
+    expect(await main([...args, "--limit", "2", "--no-cache"], io)).toBe(0);
+    expect(out.join("\n")).not.toContain("clocks");
+  });
+});
+
+describe("the sentence about a clock change", () => {
+  it("says forward and less, or other amounts than an hour", () => {
+    expect(clockChangeText({ before: "02:00", after: "03:00", minutes: 60 }, "journey")).toBe(
+      "The clocks go forward from 02:00 to 03:00 during this journey, so it takes an hour less than its times suggest.",
+    );
+    expect(clockChangeText({ before: "02:30", after: "02:00", minutes: -30 }, "departures")).toBe(
+      "The clocks go back from 02:30 to 02:00 during these departures, so times after the change are 30 minutes earlier on the clock.",
+    );
+    expect(clockChangeText({ before: "02:00", after: "03:00", minutes: 60 }, "departures")).toBe(
+      "The clocks go forward from 02:00 to 03:00 during these departures, so times after the change are an hour later on the clock.",
+    );
   });
 });

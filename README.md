@@ -227,7 +227,8 @@ keeps the two most recently used dates in memory, and serves:
   the stop where one gets on links there at that time (the other ways to go from it), and so
   do the dots on the map, in a popup.
 - `GET /api/departures?stop=NAME[&date=][&time=HH:MM][&limit=20][&window=120]`: the next
-  departures, from the timetable's patterns (binary search for each pattern's first trip):
+  departures, from the timetable's patterns (binary search for each pattern's first trip),
+  with `clockChange` (null, or set when the board's times cross a clock change):
   trips that let people on there and go on, so a trip ending at the stop isn't listed.
   The platform is the feed's `platform_code`; where PID leaves it out (14 metro platforms at
   Muzeum, Můstek, Florenc and Nádraží Veleslavín), it is the track number the platform's
@@ -399,8 +400,12 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   converted to what the clock reads, and a time typed in is read off the clock, so on 25 Oct a
   bus may leave at 02:30 (summer time) and arrive at 02:10 (winter time), 40 minutes later: the
   minutes are right, and the page says why under the journey ("The clocks go back from 03:00
-  to 02:00 during this journey, so it takes an hour longer than its times suggest."; the
-  command line and the departures board don't yet). A time the clock shows twice (02:30 on
+  to 02:00 during this journey, so it takes an hour longer than its times suggest."). The
+  command line prints the same line under such a journey, and the departures board (page and
+  CLI) says so when its times cross the change: on 25 Oct at 02:00 it lists 02:30, 02:40 and
+  then 02:20 "in 80 min", with "The clocks go back from 03:00 to 02:00 during these departures,
+  so times after the change are an hour earlier on the clock." (API: `clockChange` on the
+  answer, as on journeys; screenshot: [docs/board-clock-change.png](docs/board-clock-change.png)). A time the clock shows twice (02:30 on
   25 Oct) is taken as the first; one it skips (02:30 on 29 Mar) as 03:30. The night buses of the
   day before are moved by that day's real length (23 or 25 hours). The pages read the device's
   clock in the feed's zone, so a phone still set to another zone gets Prague's today and now.

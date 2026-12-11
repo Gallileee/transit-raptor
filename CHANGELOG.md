@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The command line says when the clocks change during a journey, as the page does, and the
+  departures board (page, API `clockChange`, CLI) says so when its times cross the change.
+
 ## 0.8.0 (2026-12-09)
 
 The first tagged release. It covers everything since 0.7.0 (14 Nov): live data from PID,
