@@ -16,13 +16,14 @@ Done:
   `application/manifest+json; charset=utf-8`, `no-cache` like the rest); `/favicon.ico` answers
   204 (GET and HEAD); the policy says `manifest-src 'self'` explicitly (`img-src 'self'` already
   covered the icon).
-- Found on the way: the e2e fixture never filtered favicon 404s; headless Edge asks for the
-  linked icon by itself, but Playwright fails any page `fetch("/favicon.ico")` while requests are
-  routed ("Failed to fetch", even for a 200), so the e2e checks that one with `page.request`.
+- Found on the way: the e2e fixture never filtered favicon 404s. Headless Edge asks for the
+  linked icon by itself, Playwright's headless shell (CI) doesn't, so the e2e asks for it. And
+  Playwright fails any page `fetch("/favicon.ico")` while requests are routed ("Failed to
+  fetch", even for a 200), so the e2e checks that one with `page.request`.
 
 Verified: typecheck clean; 323 unit tests (5 new); build; 66 e2e (Edge, 2 new: per page, the
-browser's own icon request is a 200, the icon and manifest load under the page's policy, the icon
-decodes at 32x32, `/favicon.ico` is a 204, no console errors). 12/12 mutants caught (10 in the
+icon and manifest load under the page's policy, the icon decodes at 32x32, `/favicon.ico` is a
+204, no console errors). 12/12 mutants caught (10 in the
 unit tests: each route, content type, `manifest-src`, the 204 branch, its status and header, a
 prefix match, a missing link; 2 in e2e: the board without its icon link, no 204 branch).
 

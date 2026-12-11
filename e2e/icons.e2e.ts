@@ -1,15 +1,14 @@
 /**
- * The icon and the web app manifest, as the browser finds them from both pages. The browser asks
- * for the linked icon by itself (for /favicon.ico when a page links none); the fixture fails a
- * test on any console error, and these load the icon and the manifest under the page's policy.
+ * The icon and the web app manifest, as the browser finds them from both pages, loaded under the
+ * page's policy; the fixture fails a test on any console error. Whether the browser asks for the
+ * icon by itself depends on the build (Edge does, Playwright's headless shell in CI doesn't), so
+ * the tests ask for it themselves.
  */
 import { expect, test } from "./fixtures.js";
 
 for (const path of ["/", "/departures"]) {
   test(`${path} links an icon and a manifest that load, with no console errors`, async ({ page }) => {
-    const ownRequest = page.waitForResponse((response) => new URL(response.url()).pathname === "/favicon.svg");
     await page.goto(path);
-    expect((await ownRequest).status()).toBe(200);
     await expect(page.locator('link[rel="icon"]')).toHaveAttribute("type", "image/svg+xml");
 
     // Fetched by the page itself, so under its content security policy.
