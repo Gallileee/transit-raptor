@@ -3,7 +3,8 @@
  * zone still fills in Prague's today and now. Instants are UTC (Date.UTC), the same on any machine.
  */
 import { describe, expect, it } from "vitest";
-import { clockIn, isZone, zoneOrDevice } from "../web/clock.js";
+import { clockChangeText as cliText } from "../src/format.js";
+import { clockChangeText, clockIn, isZone, zoneOrDevice } from "../web/clock.js";
 
 const utc = (...parts: [number, number, number, number, number]) => new Date(Date.UTC(...parts));
 
@@ -52,5 +53,21 @@ describe("zones", () => {
     for (const bad of ["", "  ", "Nowhere/Land", undefined, null, 42]) expect(isZone(bad)).toBe(false);
     expect(zoneOrDevice("Europe/Prague")).toBe("Europe/Prague");
     expect(zoneOrDevice("Nowhere/Land")).toBeUndefined();
+  });
+});
+
+describe("clockChangeText", () => {
+  it("says what the command line says, for journeys and boards, back and forward", () => {
+    const changes = [
+      { before: "03:00", after: "02:00", minutes: -60 },
+      { before: "02:00", after: "03:00", minutes: 60 },
+      { before: "02:00", after: "02:30", minutes: 30 },
+    ];
+    for (const change of changes) {
+      for (const of of ["journey", "departures"] as const) expect(clockChangeText(change, of)).toBe(cliText(change, of));
+    }
+    expect(clockChangeText(changes[0]!, "departures")).toBe(
+      "The clocks go back from 03:00 to 02:00 during these departures, so times after the change are an hour earlier on the clock.",
+    );
   });
 });

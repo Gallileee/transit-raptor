@@ -302,6 +302,12 @@ export interface DeparturesResponse {
   at: string;
   departures: DepartureJson[];
   /**
+   * The clock change between the board's time and its departures (the last, or a late one
+   * looked back at before it), or null: on those two
+   * nights a row after the change reads an hour earlier (or later) than its place in the list.
+   */
+  clockChange: JourneyJson["clockChange"];
+  /**
    * Live delays: "on" (asked and answered), "off" (no source configured, or the board isn't for
    * now) or "error" (the source didn't answer; the timetable is shown as it is).
    */
@@ -568,12 +574,17 @@ export class Planner {
       // Looked back at for late vehicles: only those still to come stay.
       .filter((d) => d.at >= from || (d.json.delay !== null && !d.json.canceled && d.expected >= from))
       .sort((a, b) => a.expected - b.expected || a.at - b.at || a.json.line.localeCompare(b.json.line));
+    const shown = departures.slice(0, limit);
+    // The span the board's times cover: a late vehicle looked back at can be before `from`.
+    const times = shown.map((d) => d.at);
+    const change = loaded.clockChange(Math.min(from, ...times), Math.max(from, ...times));
     return {
       stop: stop.name,
       date: formatDate(date),
       time: loaded.clock(from),
       at: instantOf(date, from, zone).toISOString(),
-      departures: departures.slice(0, limit).map((d) => d.json),
+      departures: shown.map((d) => d.json),
+      clockChange: clockChangeJson(change),
       live: state,
       feed: loaded.info,
     };

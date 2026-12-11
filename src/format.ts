@@ -1,7 +1,7 @@
 /** Turning journeys into text for the terminal. */
 import { type CompiledFeed, coveredDates, type Feed } from "./gtfs.js";
 import type { Journey, Leg } from "./raptor.js";
-import { dateKey, formatClock, formatDate, minutesBetween, type ServiceDate } from "./time.js";
+import { type ClockChange, dateKey, formatClock, formatDate, minutesBetween, type ServiceDate } from "./time.js";
 import { type Timetable, viaStreet } from "./timetable.js";
 
 const MODES: Record<number, string> = {
@@ -50,12 +50,34 @@ export function formatLeg(feed: Feed, leg: Leg, timetable?: Timetable, clock: Cl
   return `  ${span}  ${mode} ${name}${towards}: ${stopLabel(feed, leg.from)} -> ${stopLabel(feed, leg.to)} (${stops})`;
 }
 
-export function formatJourney(feed: Feed, journey: Journey, timetable?: Timetable, clock: Clock = formatClock): string {
+/**
+ * Why times don't add up on the nights the clocks change: a journey "02:30 -> 02:10" takes 40
+ * minutes, and a board's rows after the change read an hour earlier (or later) on the clock.
+ */
+export function clockChangeText(change: Pick<ClockChange, "before" | "after" | "minutes">, of: "journey" | "departures"): string {
+  const { before, after, minutes } = change;
+  const amount = Math.abs(minutes) === 60 ? "an hour" : `${Math.abs(minutes)} minutes`;
+  const back = minutes < 0;
+  const what = `The clocks go ${back ? "back" : "forward"} from ${before} to ${after}`;
+  return of === "journey"
+    ? `${what} during this journey, so it takes ${amount} ${back ? "longer" : "less"} than its times suggest.`
+    : `${what} during these departures, so times after the change are ${amount} ${back ? "earlier" : "later"} on the clock.`;
+}
+
+/** `change`: the clock change during the journey (`clockChangeBetween`), said under its header. */
+export function formatJourney(
+  feed: Feed,
+  journey: Journey,
+  timetable?: Timetable,
+  clock: Clock = formatClock,
+  change?: ClockChange,
+): string {
   const header =
     `${clock(journey.departure)} -> ${clock(journey.arrival)}` +
     `  (${minutes(journey.departure, journey.arrival)}, ` +
     `${journey.transfers === 0 ? "direct" : `${journey.transfers} transfer${journey.transfers > 1 ? "s" : ""}`})`;
-  return [header, ...journey.legs.map((leg) => formatLeg(feed, leg, timetable, clock))].join("\n");
+  const note = change ? [`  ${clockChangeText(change, "journey")}`] : [];
+  return [header, ...note, ...journey.legs.map((leg) => formatLeg(feed, leg, timetable, clock))].join("\n");
 }
 
 /**

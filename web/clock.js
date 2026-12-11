@@ -41,3 +41,18 @@ export function clockIn(instant, zone) {
     time: `${pad(parts.hour)}:${pad(parts.minute)}`,
   };
 }
+
+/**
+ * Two nights a year times are read on two clocks: a journey "02:30 → 02:10" takes 40 minutes,
+ * and a board's rows after the change read an hour earlier. The minutes shown are the real ones;
+ * this says why the times don't add up. `of`: "journey" or "departures". The command line says
+ * the same (src/format.ts, clockChangeText).
+ */
+export function clockChangeText({ before, after, minutes }, of) {
+  const amount = Math.abs(minutes) === 60 ? "an hour" : `${Math.abs(minutes)} minutes`;
+  const back = minutes < 0;
+  const what = `The clocks go ${back ? "back" : "forward"} from ${before} to ${after}`;
+  return of === "journey"
+    ? `${what} during this journey, so it takes ${amount} ${back ? "longer" : "less"} than its times suggest.`
+    : `${what} during these departures, so times after the change are ${amount} ${back ? "earlier" : "later"} on the clock.`;
+}
