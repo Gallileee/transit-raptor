@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>transit-raptor</title>
+  <rect width="32" height="32" rx="7" fill="#0b5cad"/>
+  <path d="M8 24 V17 Q8 13 12 13 H20 Q24 13 24 9 V8" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="8" cy="24" r="3.5" fill="#0b5cad" stroke="#ffffff" stroke-width="2.5"/>
+  <circle cx="24" cy="8" r="3.5" fill="#0b5cad" stroke="#ffffff" stroke-width="2.5"/>
+</svg>
