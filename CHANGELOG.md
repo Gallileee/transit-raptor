@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-11)
+
+The clock-change explanation now appears wherever times are shown, not only on the journey page.
 
 - The command line says when the clocks change during a journey, as the page does, and the
   departures board (page, API `clockChange`, CLI) says so when its times cross the change.
