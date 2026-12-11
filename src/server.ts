@@ -6,6 +6,7 @@
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
  *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
  * Only node:http, no framework: three routes don't need one. It listens on 127.0.0.1 unless told
  * otherwise, serves a fixed list of files (no paths from the URL reach the file system) and
@@ -27,6 +28,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },
+  "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
+  "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json; charset=utf-8" },
 };
 
 // The page loads Leaflet from cdnjs and map tiles from OpenStreetMap; nothing else.
@@ -35,6 +38,7 @@ const CSP = [
   "script-src 'self' https://cdnjs.cloudflare.com",
   "style-src 'self' https://cdnjs.cloudflare.com",
   "img-src 'self' data: https://tile.openstreetmap.org",
+  "manifest-src 'self'",
   "connect-src 'self'",
   "frame-ancestors 'none'",
 ].join("; ");
@@ -68,6 +72,13 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
       "Cache-Control": "no-cache",
     });
     res.end(req.method === "HEAD" ? undefined : body);
+    return;
+  }
+  // The pages link /favicon.svg; browsers and tools that still ask for /favicon.ico get an empty
+  // answer instead of a 404 in their console.
+  if (url.pathname === "/favicon.ico") {
+    res.writeHead(204, { "Cache-Control": "no-cache" });
+    res.end();
     return;
   }
 

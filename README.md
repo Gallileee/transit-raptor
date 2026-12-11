@@ -144,7 +144,8 @@ time in seconds vs a `HH:MM:SS` string); strict types catch that at compile time
 The web page is plain HTML, CSS and JavaScript (`web/`, no build step) with
 [Leaflet](https://leafletjs.com/) 1.9.4 from cdnjs (pinned, with subresource integrity) and
 OpenStreetMap tiles. The server is `node:http` (`src/server.ts`): a handful of routes don't
-need a framework.
+need a framework. Both pages share an SVG icon (`web/favicon.svg`) and a web app
+manifest (`web/manifest.webmanifest`).
 
 ## Install and run
 

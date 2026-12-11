@@ -1,5 +1,43 @@
 # Progress log
 
+## 2026-12-11 (sprint): an icon, a web app manifest and a theme colour
+
+Why: next step 3 of the 12-11 entry. The pages linked no icon, so every load asked for
+/favicon.ico and logged a 404 (the only console error in the e2e screenshots).
+
+Done:
+- `web/favicon.svg`: a route line between two stops in the page's accent blue (`--accent`),
+  presentation attributes only (no inline style, so the policy it is served with can't block it).
+- `web/manifest.webmanifest`: name, short_name, start_url `/`, display standalone, theme and
+  background `#f6f7f9` (`--bg`), the SVG as its icon (sizes `any`).
+- Both pages: `<link rel="icon">`, `<link rel="manifest">` and `theme-color` for light
+  (`#f6f7f9`) and dark (`#12161c`), the pages' `--bg`.
+- server.ts: both files in the static whitelist (`image/svg+xml`,
+  `application/manifest+json; charset=utf-8`, `no-cache` like the rest); `/favicon.ico` answers
+  204 (GET and HEAD); the policy says `manifest-src 'self'` explicitly (`img-src 'self'` already
+  covered the icon).
+- Found on the way: the e2e fixture never filtered favicon 404s. Headless Edge asks for the
+  linked icon by itself, Playwright's headless shell (CI) doesn't, so the e2e asks for it. And
+  Playwright fails any page `fetch("/favicon.ico")` while requests are routed ("Failed to
+  fetch", even for a 200), so the e2e checks that one with `page.request`.
+
+Verified: typecheck clean; 323 unit tests (5 new); build; 66 e2e (Edge, 2 new: per page, the
+icon and manifest load under the page's policy, the icon decodes at 32x32, `/favicon.ico` is a
+204, no console errors). 12/12 mutants caught (10 in the
+unit tests: each route, content type, `manifest-src`, the 204 branch, its status and header, a
+prefix match, a missing link; 2 in e2e: the board without its icon link, no 204 branch).
+
+Not verified: installing the app from Edge or Chrome (some browsers want PNG icons of 192 and
+512 px to offer it); how the icon looks in a real tab bar beyond the 32 px render.
+
+Next steps:
+1. The browser check on the real feed with the Golemio key (covers 2026-11-18, 11-20, 11-21,
+   11-30 and the clock-change notes).
+2. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+3. PNG icons (192 and 512 px, maskable) in the manifest, if installing the planner as an app is
+   wanted.
+
 ## 2026-12-11 (scheduled run): the command line and the board say when the clocks change
 
 Why: next step 1 of 12-07. The page explained "02:30 → 02:10, 40 min", but `plan` printed the

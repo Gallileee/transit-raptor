@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Both pages have an icon (`/favicon.svg`), a web app manifest (`/manifest.webmanifest`, so the
+  planner can be installed as an app) and a theme colour for light and dark mode. `/favicon.ico`
+  answers 204 instead of 404, so browsers that still ask for it log no error.
+
 ## 0.9.0 (2026-12-11)
 
 The clock-change explanation now appears wherever times are shown, not only on the journey page.

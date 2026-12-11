@@ -134,7 +134,51 @@ describe("the page and everything else", () => {
     expect((await get("/style.css")).status).toBe(200);
   });
 
-  it.each(["/index.html", "/../package.json", "/%2e%2e/package.json", "/web/app.js", "/api/nope"])("404 for %s", async (path) => {
+  it("serves the icon and the web app manifest that both pages link", async () => {
+    for (const page of ["/", "/departures"]) {
+      const { text } = await get(page);
+      expect(text).toContain('<link rel="icon" href="/favicon.svg" type="image/svg+xml" />');
+      expect(text).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
+      expect(text).toContain('<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />');
+    }
+
+    const icon = await get("/favicon.svg");
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get("content-type")).toBe("image/svg+xml");
+    expect(icon.headers.get("cache-control")).toBe("no-cache");
+    expect(icon.text).toMatch(/^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
+
+    const manifest = await get("/manifest.webmanifest");
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
+    expect(manifest.headers.get("cache-control")).toBe("no-cache");
+    expect(manifest.json).toMatchObject({
+      name: "transit-raptor",
+      short_name: "Raptor",
+      start_url: "/",
+      display: "standalone",
+      theme_color: "#f6f7f9",
+      icons: [{ src: "/favicon.svg", sizes: "any", type: "image/svg+xml" }],
+    });
+    // Both are allowed by the pages' policy.
+    const csp = (await get("/")).headers.get("content-security-policy") ?? "";
+    expect(csp.split("; ")).toEqual(expect.arrayContaining(["manifest-src 'self'", "img-src 'self' data: https://tile.openstreetmap.org"]));
+
+    expect((await get("/favicon.svg", { method: "HEAD" })).status).toBe(200);
+  });
+
+  it("answers /favicon.ico with 204, not a 404", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const { status, text, headers } = await get("/favicon.ico", { method });
+      expect(status).toBe(204);
+      expect(text).toBe("");
+      expect(headers.get("cache-control")).toBe("no-cache");
+      expect(headers.get("x-content-type-options")).toBe("nosniff");
+    }
+    expect((await get("/favicon.ico", { method: "POST" })).status).toBe(405);
+  });
+
+  it.each(["/favicon.ico/x", "/favicon.png", "/manifest.json", "/index.html", "/../package.json", "/%2e%2e/package.json", "/web/app.js", "/api/nope"])("404 for %s", async (path) => {
     const { status, json } = await get(path);
     expect(status).toBe(404);
     expect(json).toEqual({ error: "not found" });
