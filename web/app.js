@@ -143,7 +143,7 @@ async function search() {
   }
   showNotice(body.date);
   const kind = stepFree ? " step-free" : "";
-  const live = { on: " · live delays from PID", error: " · live delays unavailable" }[body.live] ?? "";
+  const live = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" }[body.live] ?? "";
   setStatus(`${body.from} → ${body.to}, ${body.date}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""} (${ms} ms)${live}`);
   results.replaceChildren(...journeys.map(journeyItem));
   select(0);

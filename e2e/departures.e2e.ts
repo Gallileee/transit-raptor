@@ -141,6 +141,10 @@ test("shows live delays and cancellations when the server has them", async ({ pa
   await page.getByRole("button", { name: "Show" }).click();
   await expect(page.locator("#updated")).toHaveText(/^Updated 07:58:0\d · live delays unavailable, timetable times$/);
   await expect(page.locator(".delay")).toHaveCount(0);
+
+  live = "limited";
+  await page.getByRole("button", { name: "Show" }).click();
+  await expect(page.locator("#updated")).toHaveText(/^Updated 07:58:0\d · live delays paused \(too many requests to PID\), timetable times$/);
 });
 
 test("an ambiguous stop offers the names; picking one shows its board and keeps it in the URL", async ({ page }) => {
