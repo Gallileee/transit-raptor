@@ -1,5 +1,65 @@
 # Progress log
 
+## 2026-12-12 (sprint): the browser check on the real feed with live delays, and a fix it found
+
+Why: next step 1 of the 12-11 entry. The features of 11-18 (way on drawn on the map), 11-20
+(change at risk on the map), 11-21 ("Show stop on map"), 11-30 (the page in the feed's time
+zone), the clock-change notes and PR #52's icon had only been tried on the test fixture.
+
+Checked (Saturday 12 Dec, 11:03-11:15, fresh PID feed 12-25 Dec, Golemio key, Edge at 1440x900
+and 375x812): 8 journeys (Anděl -> Muzeum, Hlavní nádraží -> Palmovka, Florenc -> Karlovo
+náměstí, Palackého náměstí -> Újezd, Kotlářka -> Anděl, Smíchovské nádraží -> Sídliště
+Barrandov, Radlická -> Flora, Českomoravská -> Bílá Hora), then 3 more after the fix, and the
+Anděl board.
+- Every ride had a live delay ("on time" to "+2 min"), status "· live delays from PID". A
+  change was at risk right then in 3 of the 8 (no scan needed): one red ring and one halo each,
+  the way on dotted (2 to 4 legs, 1 to 3 dots), "Show stop on map" opened the warning's popup
+  and brought the map into view on the phone.
+- No console errors, no failed requests, no horizontal overflow (1440/1440, 375/375) on any
+  page. No clock-change note anywhere (none due). In New York and Tokyo the page showed
+  Prague's date and time. `/favicon.svg` 200 `image/svg+xml`, the manifest 200,
+  `/favicon.ico` 204, both pages link both.
+- Board Anděl: 20 rows, live delays up to +6 min (late trams sorted by when they are expected),
+  "Updated ... · live delays from PID".
+- Against IDOS at 11:30: Anděl -> Muzeum the same 3 journeys (one arrival 11:51 here, 11:52
+  there); Hlavní nádraží -> Palmovka the same 3 (plus a walk to Náměstí Republiky here);
+  Florenc -> Karlovo náměstí metro B 11:32 -> 11:38 the same (IDOS also lists two slower
+  trams); Palackého náměstí -> Újezd the same 53 + 20 arriving 11:39, changing at Arbesovo
+  náměstí here, Švandovo divadlo there. Anděl board 11:30-11:41: all 27 IDOS rows match in
+  line, time and platform.
+- Scans of every pair of a list of stops: 638 pairs, 10 changes at risk, every one with a way
+  on, no cancellations; 288 pairs twice, 7 and 11 at risk.
+
+Found: 8 of those 18 changes at risk were from a ride 32 to 59 s late onto a change with no time
+to spare. Its time said "on time" and right below it "The vehicle before is late: this change
+may be missed"; the map said "the vehicle before is late" too, and named the nearest earlier
+ride a whole minute late, which could be a ride before the one the change depends on.
+
+Done:
+- app.js `riskWarning` names the ride just before (the one the server compares) and how late:
+  "+2 min", or "32 s" under a minute (`lateText`); "the vehicle before is late" only when its
+  delay isn't known. The list's warning is the same sentence as the map's ("This change may be
+  missed: tram 20 is 59 s late").
+- README and CHANGELOG (Unreleased).
+
+Verified: typecheck clean; 323 unit tests; build; 68 e2e (Edge, 2 new, 2 changed: seconds in
+the list and on the map, the ride just before named over an earlier later one, unknown delay).
+6/6 mutants caught (the old list sentence, no seconds, the old whole-minute search, a minute as
+threshold, no capital letter, an unknown delay named). On the real feed after the fix:
+"tram 20 is 59 s late", "metro B is 53 s late", "tram 13 is +1 min late" in list and popup.
+
+Not verified: what the page says when Golemio answers 429 (the 638-pair scan hit its rate
+limit after about 150 rides; the page runs were not limited); a cancelled ride (none today); the
+clock-change note on the real feed (next change 28 Mar 2027, outside this feed).
+
+Next steps:
+1. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+2. PNG icons (192 and 512 px, maskable) in the manifest, if installing the planner as an app is
+   wanted.
+3. Say "live delays unavailable" when Golemio rate-limits (429) a search, and check it with a
+   real key.
+
 ## 2026-12-11 (sprint): an icon, a web app manifest and a theme colour
 
 Why: next step 3 of the 12-11 entry. The pages linked no icon, so every load asked for

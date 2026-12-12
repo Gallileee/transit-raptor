@@ -318,7 +318,7 @@ function journeyItem(journey, index) {
       row.append(text);
       const legIndex = journey.legs.indexOf(leg);
       if (leg.canceled) row.append(riskLine(`${leg.mode} ${leg.line} at ${leg.departure} is canceled`, index, legIndex));
-      else if (leg.changeAtRisk) row.append(riskLine("The vehicle before is late: this change may be missed", index, legIndex));
+      else if (leg.changeAtRisk) row.append(riskLine(capitalized(riskWarning(journey.legs, legIndex)), index, legIndex));
       if (journey.fallback?.leg === legIndex) row.append(fallbackLine(journey.fallback, index));
       if (leg.passed.length > 0) row.append(passedList(leg.passed));
     }
@@ -557,20 +557,35 @@ function draw(journey, { fit = true } = {}) {
 }
 
 /**
- * What may go wrong where a ride is boarded, for the map: "bus 300 is canceled", or for a change
- * at risk the vehicle before that is late ("tram 1 is +2 min late"). Undefined when nothing is.
+ * What may go wrong where a ride is boarded, for the map and the list: "bus 300 is canceled", or
+ * for a change at risk the vehicle before and how late it is ("tram 1 is +2 min late", "tram 1
+ * is 32 s late"). Undefined when nothing is.
  */
 function riskWarning(legs, index) {
   const leg = legs[index];
   if (leg.kind !== "ride") return undefined;
   if (leg.canceled) return `${leg.mode} ${leg.line} is canceled`;
   if (!leg.changeAtRisk) return undefined;
-  const late = legs
+  // The ride just before, the one the server compared this ride with. A tight change can be
+  // missed by seconds that its time rounds to "on time", so those are said in seconds.
+  const before = legs
     .slice(0, index)
     .reverse()
-    .find((l) => l.kind === "ride" && !l.canceled && l.delay !== null && Math.trunc(l.delay / 60) > 0);
-  const why = late ? `${late.mode} ${late.line} is ${delayText(late.delay)} late` : "the vehicle before is late";
+    .find((l) => l.kind === "ride");
+  const why =
+    before && !before.canceled && before.delay > 0
+      ? `${before.mode} ${before.line} is ${lateText(before.delay)} late`
+      : "the vehicle before is late";
   return `this change may be missed: ${why}`;
+}
+
+/** "+2 min" from a minute on, as under a ride's time; "32 s" under a minute. */
+function lateText(seconds) {
+  return seconds >= 60 ? delayText(seconds) : `${Math.round(seconds)} s`;
+}
+
+function capitalized(text) {
+  return text[0].toUpperCase() + text.slice(1);
 }
 
 /**
@@ -583,7 +598,7 @@ function drawRisk(leg, warning) {
   L.circleMarker(at, { radius: 16, stroke: false, fillOpacity: 0.2, interactive: false, className: "risk-halo" }).addTo(drawn);
   // On a phone a tap opens the popup, not the tooltip: the warning is said in both.
   const popup = dotPopup(leg.from, leg.departure);
-  popup.prepend(el("span", "risk", warning[0].toUpperCase() + warning.slice(1)), el("br"));
+  popup.prepend(el("span", "risk", capitalized(warning)), el("br"));
   return L.circleMarker(at, { radius: 8, weight: 3, fillColor: "#fff", fillOpacity: 1, className: "risk-stop" })
     // Above the dot and wrapped: on a narrow map a long line to the side runs off the edge.
     // An element, not a string: Leaflet puts a string in as HTML, and the names come from the feed.

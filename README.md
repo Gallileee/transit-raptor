@@ -276,9 +276,10 @@ cancelled (RAPTOR's `Query.skip`). `/api/plan` has `live`, each ride `delay`, `c
 way on is drawn dotted in each line's colour, under the journey (where they share a street
 the journey stays on top), with a small dot where each of its rides is boarded; a cancelled
 ride is drawn faded and broken. Where a ride at risk (or a cancelled one) is boarded, a red
-ring with a halo lies over everything else; its tooltip and popup say why ("this change may be
-missed: tram 1 is +2 min late", or "the vehicle before is late" when no delay of a minute or
-more is known). The map fits both, and "Show on map" next to the fallback
+ring with a halo lies over everything else; its tooltip and popup, and the warning in the
+list, say why: the ride just before and how late it is ("this change may be missed: tram 1 is
++2 min late", or "tram 1 is 32 s late" under a minute, which the ride's own time rounds to "on
+time"; "the vehicle before is late" if its delay isn't known). The map fits both, and "Show on map" next to the fallback
 zooms to the way on alone (and scrolls to the map on a phone). "Show stop on map" next to the
 warning in the list zooms in on the ring (street level, never further out than the map already
 is) and opens its popup. Both wait for a zoom animation still running (Leaflet drops a zoom asked
