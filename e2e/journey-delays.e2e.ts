@@ -32,7 +32,7 @@ test("shows each ride's delay and warns about a change that may be missed", asyn
   await expect(direct.locator(".leg").first().locator(".delay")).toHaveClass("delay on-time");
   await expect(viaBravo.locator(".leg").nth(0).locator(".delay")).toHaveText("+2 min");
   await expect(viaBravo.locator(".leg").nth(0).locator(".delay")).toHaveCSS("font-weight", "600");
-  await expect(viaBravo.locator(".leg").nth(2).locator(".risk")).toHaveText("The vehicle before is late: this change may be missed Show stop on map");
+  await expect(viaBravo.locator(".leg").nth(2).locator(".risk")).toHaveText("This change may be missed: tram 1 is +2 min late Show stop on map");
   await expect(viaBravo.locator(".leg").nth(2).locator(".delay")).toHaveCount(0); // its own delay isn't known
   await expect(page.locator(".risk")).toHaveCount(1);
 });
@@ -328,14 +328,51 @@ test("marks a cancelled ride on the map, and says only that when its change is a
   await expect(page.locator(".leaflet-tooltip")).toHaveText("08:05 Alpha · bus 300 is canceled");
 });
 
-test("a change at risk with no delay to name still says why", async ({ page }) => {
+test("a change at risk by less than a minute says the seconds, so 'on time' above doesn't contradict it", async ({ page }) => {
+  // On the real feed (12 Dec 2026), 4 of 7 changes at risk came from rides 32-35 s late onto a
+  // change with no time to spare: the ride said "on time" and the warning "the vehicle before
+  // is late".
   await answerWith(page, (body) => {
     body.live = "on";
-    body.journeys[1].legs[0].delay = 20; // on time by the minute: not the one to blame
+    body.journeys[1].legs[0].delay = 32;
     body.journeys[1].legs[2].changeAtRisk = true;
   });
   await page.goto(search);
-  await journeys(page).nth(1).click();
+  const viaBravo = journeys(page).nth(1);
+  await expect(viaBravo.locator(".leg").nth(0).locator(".delay")).toHaveText("on time");
+  await expect(viaBravo.locator(".leg").nth(2).locator(".risk")).toHaveText("This change may be missed: tram 1 is 32 s late Show stop on map");
+  await viaBravo.click();
+  const ring = page.locator("path.risk-stop");
+  await ring.dispatchEvent("mouseover");
+  await expect(page.locator(".leaflet-tooltip")).toHaveText("08:08 Bravo (2) · this change may be missed: tram 1 is 32 s late");
+});
+
+test("a change at risk names the ride just before it, not an earlier one that is later", async ({ page }) => {
+  await answerWith(page, (body) => {
+    body.live = "on";
+    const legs = body.journeys[1].legs; // tram 1, walk, bus
+    legs.unshift({ ...legs[0], line: "9", delay: 300 }); // an earlier ride, 5 min late
+    legs[1].delay = 32; // tram 1, the one the change depends on
+    legs[3].changeAtRisk = true;
+  });
+  await page.goto(search);
+  const viaBravo = journeys(page).nth(1);
+  await expect(viaBravo.locator(".risk")).toHaveText("This change may be missed: tram 1 is 32 s late Show stop on map");
+  await viaBravo.locator("h2").click();
+  await page.locator("path.risk-stop").dispatchEvent("mouseover");
+  await expect(page.locator(".leaflet-tooltip")).toHaveText("08:08 Bravo (2) · this change may be missed: tram 1 is 32 s late");
+});
+
+test("a change at risk with no delay to name still says why", async ({ page }) => {
+  await answerWith(page, (body) => {
+    body.live = "on";
+    body.journeys[1].legs[0].delay = null; // not known (the server never flags this, but say something)
+    body.journeys[1].legs[2].changeAtRisk = true;
+  });
+  await page.goto(search);
+  const viaBravo = journeys(page).nth(1);
+  await expect(viaBravo.locator(".risk")).toHaveText("This change may be missed: the vehicle before is late Show stop on map");
+  await viaBravo.click();
   const ring = page.locator("path.risk-stop");
   await ring.dispatchEvent("mouseover");
   await expect(page.locator(".leaflet-tooltip")).toHaveText("08:08 Bravo (2) · this change may be missed: the vehicle before is late");

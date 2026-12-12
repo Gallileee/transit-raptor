@@ -5,6 +5,10 @@
 - Both pages have an icon (`/favicon.svg`), a web app manifest (`/manifest.webmanifest`, so the
   planner can be installed as an app) and a theme colour for light and dark mode. `/favicon.ico`
   answers 204 instead of 404, so browsers that still ask for it log no error.
+- A change at risk names the ride just before it and how late it is, in the list as on the map
+  ("This change may be missed: tram 20 is 59 s late"). Under a minute it says the seconds:
+  before, a ride 32 s late showed "on time" right above "The vehicle before is late", and the
+  map could name an earlier ride that wasn't the one the change depends on.
 
 ## 0.9.0 (2026-12-11)
 
