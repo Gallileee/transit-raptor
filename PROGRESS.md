@@ -1,5 +1,41 @@
 # Progress log
 
+## 2026-12-12 (scheduled run): live delays pause on Golemio's rate limit, and say so
+
+Why: next step 3 of the 12-12 sprint entry. The 638-pair scan hit Golemio's limit after about
+150 rides; a 429 was then treated like any failure, so every search and every 30 s board refresh
+asked again (and got 429 again), and the page couldn't tell "Golemio is down" from "too many
+requests, back soon".
+
+Done:
+- realtime.ts: `RateLimitedError` (a `RealtimeError` with `retryAfterMs`). A 429 pauses the
+  source until `Retry-After` has passed (`retryAfterMs`: whole seconds or an HTTP date; missing
+  or unreadable 8 s; capped at 60 s). A request that would be the 21st within 8 s isn't sent.
+- service.ts: `live: "limited"` for that error (plan and departures); logged like other failures.
+- CLI "(live delays paused: too many requests)"; page "· live delays paused (too many requests to
+  PID)"; board the same plus ", timetable times".
+- Plan: docs/plans/2026-12-12-golemio-rate-limit.md.
+
+Verified: typecheck clean; 329 unit tests (6 new); build; 68 e2e (Edge; 2 extended). 12/12
+mutants caught (one survived first: the message's seconds rounded instead of up; the test now
+uses 17.4 s). Real server on the real PID feed (12-25 Dec) with a stand-in Golemio that always
+answers 429 with `Retry-After: 30`: the Anděl board said "Updated 17:59:14 · live delays paused
+(too many requests to PID), timetable times", Anděl -> Muzeum "1 journey (64 ms) · live delays
+paused (too many requests to PID)", the stand-in got exactly 1 request for the board, its
+refresh and the search, the log said "live: no delays (rate limited (429), paused for 30 s)";
+no console errors, no horizontal overflow at 375 px.
+
+Not verified: a real 429 from Golemio (not provoked on purpose with the owner's key); what
+Golemio's 429 carries (Retry-After or not); the 8 s default covers its absence.
+
+Next steps:
+1. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+2. PNG icons (192 and 512 px, maskable) in the manifest, if installing the planner as an app is
+   wanted.
+3. A paged board refused partway spends its first pages for nothing: check the budget for all
+   its pages before sending the first (code review, 12-12).
+
 ## 2026-12-12 (sprint): the browser check on the real feed with live delays, and a fix it found
 
 Why: next step 1 of the 12-11 entry. The features of 11-18 (way on drawn on the map), 11-20

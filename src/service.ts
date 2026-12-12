@@ -309,7 +309,8 @@ export interface DeparturesResponse {
   clockChange: JourneyJson["clockChange"];
   /**
    * Live delays: "on" (asked and answered), "off" (no source configured, or the board isn't for
-   * now) or "error" (the source didn't answer; the timetable is shown as it is).
+   * now), "error" (the source didn't answer; the timetable is shown as it is) or "limited"
+   * (Golemio rate-limits the key, so it wasn't asked; the timetable is shown until the pause ends).
    */
   live: "on" | "off" | "error" | "limited";
   feed: FeedInfo;
