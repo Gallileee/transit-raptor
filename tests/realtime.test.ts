@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { delayText, main } from "../src/cli.js";
-import { GolemioRealtime, type LiveDeparture, type LiveQuery, liveKey, type Realtime, RealtimeError } from "../src/realtime.js";
+import { GolemioRealtime, type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError, retryAfterMs } from "../src/realtime.js";
 import { Planner } from "../src/service.js";
 
 const MINI = join(import.meta.dirname, "fixtures", "mini");
@@ -30,12 +30,12 @@ const GOLEMIO_ANSWER = {
 };
 
 let requests: IncomingMessage[] = [];
-let reply: (req: IncomingMessage) => { status: number; body: string } | "hang" = () => ({ status: 200, body: JSON.stringify(GOLEMIO_ANSWER) });
+let reply: (req: IncomingMessage) => { status: number; body: string; headers?: Record<string, string> } | "hang" = () => ({ status: 200, body: JSON.stringify(GOLEMIO_ANSWER) });
 const server: Server = createServer((req, res) => {
   requests.push(req);
   const answer = reply(req);
   if (answer === "hang") return; // never answers
-  res.writeHead(answer.status, { "Content-Type": "application/json" });
+  res.writeHead(answer.status, { "Content-Type": "application/json", ...answer.headers });
   res.end(answer.body);
 });
 let base = "";
@@ -108,6 +108,75 @@ describe("GolemioRealtime", () => {
     reply = () => ({ status: 200, body: JSON.stringify(GOLEMIO_ANSWER) });
     expect((await golemio.departures(QUERY)).size).toBe(4);
     await expect(new GolemioRealtime(KEY, { baseUrl: "http://127.0.0.1:9" }).departures(QUERY)).rejects.toThrow("can't be reached");
+  });
+
+  describe("when Golemio rate-limits the key (429)", () => {
+    const limited = (retryAfter?: string) => () => ({ status: 429, body: "{}", headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter } });
+
+    it("asks nothing more until Retry-After has passed, and says how long is left", async () => {
+      let now = 1_000_000;
+      const golemio = new GolemioRealtime(KEY, { baseUrl: base, now: () => now });
+      reply = limited("30");
+      const first = await golemio.departures(QUERY).catch((e: unknown) => e);
+      expect(first).toBeInstanceOf(RateLimitedError);
+      expect(first).toBeInstanceOf(RealtimeError); // still a failure of the source for its callers
+      expect(first).toMatchObject({ retryAfterMs: 30_000, message: "rate limited (429), paused for 30 s" });
+      reply = () => ({ status: 200, body: JSON.stringify(GOLEMIO_ANSWER) });
+      now += 12_600;
+      await expect(golemio.departures({ ...QUERY, from: "2026-11-10T07:59:00" })).rejects.toMatchObject({ retryAfterMs: 17_400, message: "rate limited (429), paused for 18 s" });
+      now += 17_399;
+      await expect(golemio.departures(QUERY)).rejects.toBeInstanceOf(RateLimitedError);
+      expect(requests).toHaveLength(1);
+      now += 1;
+      expect((await golemio.departures(QUERY)).size).toBe(4);
+      expect(requests).toHaveLength(2);
+    });
+
+    it("pauses the whole source when a later page is limited", async () => {
+      let now = 1_000_000;
+      const golemio = new GolemioRealtime(KEY, { baseUrl: base, now: () => now });
+      const full = { departures: Array.from({ length: 100 }, (_, n) => ({ stop: { id: "A" }, trip: { id: `T${n}` }, departure_timestamp: { scheduled: `2026-11-10T08:${String(n % 60).padStart(2, "0")}:00+01:00` } })) };
+      reply = () => (requests.length === 1 ? { status: 200, body: JSON.stringify(full) } : limited("5")());
+      await expect(golemio.departures({ ...QUERY, limit: 300 })).rejects.toMatchObject({ retryAfterMs: 5_000 });
+      expect(requests).toHaveLength(2);
+      now += 1_000;
+      await expect(golemio.departures({ ...QUERY, limit: 300 })).rejects.toBeInstanceOf(RateLimitedError);
+      expect(requests).toHaveLength(2);
+    });
+
+    it("reads Retry-After as seconds or a date; without it waits 8 s, and never more than 60 s", () => {
+      const now = Date.parse("2026-12-12T10:00:00Z");
+      expect(retryAfterMs("30", now)).toBe(30_000);
+      expect(retryAfterMs(" 2 ", now)).toBe(2_000);
+      expect(retryAfterMs("Sat, 12 Dec 2026 10:00:20 GMT", now)).toBe(20_000);
+      expect(retryAfterMs("Sat, 12 Dec 2026 09:59:00 GMT", now)).toBe(0);
+      expect(retryAfterMs("0", now)).toBe(0);
+      expect(retryAfterMs(null, now)).toBe(8_000);
+      expect(retryAfterMs("soon", now)).toBe(8_000);
+      expect(retryAfterMs("-5", now)).toBe(8_000);
+      expect(retryAfterMs("1.5", now)).toBe(8_000);
+      expect(retryAfterMs("3600", now)).toBe(60_000);
+      expect(retryAfterMs("Sat, 12 Dec 2026 11:00:00 GMT", now)).toBe(60_000);
+    });
+
+    it("doesn't send a 21st request within 8 s, and sends it once the oldest is 8 s old", async () => {
+      let now = 1_000_000;
+      const golemio = new GolemioRealtime(KEY, { baseUrl: base, now: () => now });
+      const at = (n: number) => ({ ...QUERY, from: `2026-11-10T07:${String(n).padStart(2, "0")}:00` }); // 20 different boards
+      for (let n = 0; n < 20; n++) {
+        await golemio.departures(at(n));
+        now += 100;
+      }
+      expect(requests).toHaveLength(20);
+      // The first left at 1 000 000, now is 1 002 000: 6 s to go.
+      await expect(golemio.departures(at(20))).rejects.toMatchObject({ retryAfterMs: 6_000, message: "over the key's 20 requests in 8 s, paused for 6 s" });
+      expect(requests).toHaveLength(20);
+      await golemio.departures(at(0)); // a cached answer costs nothing
+      expect(requests).toHaveLength(20);
+      now = 1_008_000;
+      expect((await golemio.departures(at(20))).size).toBe(4);
+      expect(requests).toHaveLength(21);
+    });
   });
 
   describe("past Golemio's 100 departures an answer", () => {
@@ -217,8 +286,8 @@ describe("GolemioRealtime", () => {
 
     it("fails as a whole when a later page fails, and keeps nothing", async () => {
       const golemio = new GolemioRealtime(KEY, { baseUrl: base });
-      reply = (req) => (requests.length === 1 ? answering(135)(req) : { status: 429, body: "{}" });
-      await expect(golemio.departures(HOUR)).rejects.toThrow("HTTP 429");
+      reply = (req) => (requests.length === 1 ? answering(135)(req) : { status: 503, body: "{}" });
+      await expect(golemio.departures(HOUR)).rejects.toThrow("HTTP 503");
       requests = [];
       reply = answering(135);
       expect((await golemio.departures(HOUR)).size).toBe(136);
@@ -336,6 +405,20 @@ describe("live delays on the departures board", () => {
     expect(lines).toEqual(["live: no delays (HTTP 503); showing the timetable", "live: no delays (HTTP 503); showing the timetable"]);
   });
 
+  it("says the delays are paused when the source is rate-limited, logged like other failures", async () => {
+    const lines: string[] = [];
+    let now = new Date(2026, 10, 10, 7, 58);
+    const planner = new Planner(MINI, () => now, 2, (l) => lines.push(l));
+    planner.realtime = new FakeRealtime(new RateLimitedError("rate limited (429), paused for 30 s", 30_000));
+    const answer = await board(planner, "07:58");
+    expect(answer.live).toBe("limited");
+    expect(answer.departures.every((d) => d.delay === null)).toBe(true);
+    await board(planner, "07:58");
+    now = new Date(2026, 10, 10, 7, 59, 1);
+    await board(planner, "07:59");
+    expect(lines).toEqual(["live: no delays (rate limited (429), paused for 30 s); showing the timetable", "live: no delays (rate limited (429), paused for 30 s); showing the timetable"]);
+  });
+
   it("lets other errors through, and is off without a source", async () => {
     const planner = new Planner(MINI, () => new Date(2026, 10, 10, 7, 58));
     planner.realtime = new FakeRealtime(new TypeError("a bug"));
@@ -377,6 +460,13 @@ describe("the CLI with GOLEMIO_API_KEY", () => {
     const off = await run({ GOLEMIO_API_URL: base });
     expect(off.out[0]).toBe("Departures from Alpha, 2026-11-10 07:58");
     expect(requests).toHaveLength(0);
+  });
+
+  it("says when the delays are paused for Golemio's rate limit", async () => {
+    reply = () => ({ status: 429, body: "{}", headers: { "Retry-After": "1" } });
+    const limited = await run({ GOLEMIO_API_KEY: KEY, GOLEMIO_API_URL: base });
+    expect(limited.out[0]).toBe("Departures from Alpha, 2026-11-10 07:58 (live delays paused: too many requests)");
+    expect(limited.err).toContain("live: no delays (rate limited (429), paused for 1 s); showing the timetable");
   });
 
   it("writes delays the way a board shows them", () => {

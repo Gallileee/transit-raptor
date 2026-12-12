@@ -58,6 +58,9 @@ test("says when the live delays aren't available, and nothing when they are off"
   });
   await page.goto(search);
   await expect(page.getByRole("status")).toHaveText(/2 journeys \(\d+ ms\) · live delays unavailable$/);
+  live = "limited";
+  await page.getByRole("button", { name: "Find journeys" }).click();
+  await expect(page.getByRole("status")).toHaveText(/2 journeys \(\d+ ms\) · live delays paused \(too many requests to PID\)$/);
   live = "off";
   await page.getByRole("button", { name: "Find journeys" }).click();
   await expect(page.getByRole("status")).toHaveText(/2 journeys \(\d+ ms\)$/);

@@ -142,7 +142,11 @@ async function refresh(stop) {
     });
     updated.replaceChildren(`Timetable for ${day(body.date)} at ${body.time} · `, live);
   } else {
-    const live = { on: " · live delays from PID", error: " · live delays unavailable, timetable times" }[body.live] ?? "";
+    const live = {
+      on: " · live delays from PID",
+      error: " · live delays unavailable, timetable times",
+      limited: " · live delays paused (too many requests to PID), timetable times",
+    }[body.live] ?? "";
     updated.textContent = `Updated ${now.toLocaleTimeString("en-GB", { timeZone: zoneOrDevice(zone) })}${live}`;
     schedule(stop);
   }

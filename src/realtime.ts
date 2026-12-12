@@ -10,7 +10,9 @@
  *
  * Golemio answers with GTFS trip and stop ids, the same as PID's feed, so departures are
  * matched by trip and stop. A key may make 20 requests in 8 seconds, so answers are kept for
- * CACHE_MS and identical requests in flight share one call.
+ * CACHE_MS and identical requests in flight share one call. A request that would go over that
+ * limit isn't sent, and after a 429 nothing is sent until Golemio's Retry-After has passed: both
+ * fail with RateLimitedError, so callers can say the delays are paused rather than broken.
  *
  * Golemio answers at most 100 departures, whatever `limit` asks (at Anděl that is ~37 minutes
  * of an hour), so a longer answer is asked for in pages: each from the last one's last
@@ -56,6 +58,16 @@ export interface Realtime {
 
 export class RealtimeError extends Error {}
 
+/** Golemio rate-limits the key: no request is sent for `retryAfterMs`. */
+export class RateLimitedError extends RealtimeError {
+  constructor(
+    message: string,
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+  }
+}
+
 export const liveKey = (tripId: string, stopId: string) => `${tripId}|${stopId}`;
 
 const CACHE_MS = 20_000;
@@ -65,6 +77,29 @@ export const PAGE = 100;
 export const MAX_PAGES = 5;
 /** Minutes each page after the first goes back before the last one's last scheduled time. */
 const PAGE_OVERLAP = 5;
+/** The key's limit (Golemio's docs): this many requests in WINDOW_MS. */
+const MAX_REQUESTS = 20;
+const WINDOW_MS = 8_000;
+/** The pause after a 429 without a readable Retry-After (one window), and the longest one. */
+const DEFAULT_PAUSE_MS = WINDOW_MS;
+const MAX_PAUSE_MS = 60_000;
+
+/**
+ * How long a 429's Retry-After asks to wait, in ms: whole seconds or an HTTP date. Missing or
+ * unreadable: DEFAULT_PAUSE_MS; never more than MAX_PAUSE_MS (a board shouldn't go quiet for
+ * longer on one header).
+ */
+export function retryAfterMs(header: string | null, now: number): number {
+  const text = header?.trim() ?? "";
+  let ms: number;
+  if (/^\d+$/.test(text)) ms = Number(text) * 1000;
+  else if (/[a-z]/i.test(text) && !Number.isNaN(Date.parse(text))) ms = Math.max(0, Date.parse(text) - now);
+  else ms = DEFAULT_PAUSE_MS;
+  return Math.min(ms, MAX_PAUSE_MS);
+}
+
+/** Whole seconds, rounded up, for messages. */
+const seconds = (ms: number) => Math.ceil(ms / 1000);
 
 export interface GolemioOptions {
   readonly baseUrl?: string;
@@ -101,6 +136,10 @@ export class GolemioRealtime implements Realtime {
   private readonly timeoutMs: number;
   private readonly fetch: typeof fetch;
   private readonly now: () => number;
+  /** When the last requests were sent (at most MAX_REQUESTS, within WINDOW_MS). */
+  private sent: number[] = [];
+  /** No request before this instant (after a 429). */
+  private pausedUntil = 0;
 
   constructor(
     private readonly key: string,
@@ -156,7 +195,23 @@ export class GolemioRealtime implements Realtime {
     return live;
   }
 
+  /** Fails without a request while paused after a 429, or when one more would go over the key's limit. */
+  private spend(): void {
+    const now = this.now();
+    if (now < this.pausedUntil) {
+      const left = this.pausedUntil - now;
+      throw new RateLimitedError(`rate limited (429), paused for ${seconds(left)} s`, left);
+    }
+    this.sent = this.sent.filter((at) => now - at < WINDOW_MS);
+    if (this.sent.length >= MAX_REQUESTS) {
+      const left = this.sent[0]! + WINDOW_MS - now;
+      throw new RateLimitedError(`over the key's ${MAX_REQUESTS} requests in ${WINDOW_MS / 1000} s, paused for ${seconds(left)} s`, left);
+    }
+    this.sent.push(now);
+  }
+
   private async ask(url: string): Promise<{ departures: Map<string, LiveDeparture>; count: number; last: string | undefined }> {
+    this.spend();
     let response: Response;
     try {
       response = await this.fetch(url, {
@@ -165,6 +220,12 @@ export class GolemioRealtime implements Realtime {
       });
     } catch (e) {
       throw new RealtimeError(e instanceof Error && e.name === "TimeoutError" ? "no answer in time" : "can't be reached");
+    }
+    if (response.status === 429) {
+      const now = this.now();
+      const wait = retryAfterMs(response.headers.get("Retry-After"), now);
+      this.pausedUntil = Math.max(this.pausedUntil, now + wait);
+      throw new RateLimitedError(`rate limited (429), paused for ${seconds(wait)} s`, wait);
     }
     if (!response.ok) {
       throw new RealtimeError(response.status === 401 ? "the API key was refused (401)" : `HTTP ${response.status}`);

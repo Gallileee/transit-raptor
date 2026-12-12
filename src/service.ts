@@ -5,7 +5,7 @@
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, coveredDates, type Feed, feedForDate } from "./gtfs.js";
 import { earliestTrip, type Journey, type Leg, plan, profile } from "./raptor.js";
-import { type LiveDeparture, type LiveQuery, liveKey, type Realtime, RealtimeError } from "./realtime.js";
+import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import {
@@ -235,7 +235,7 @@ export interface PlanResponse {
   stepFree: boolean;
   journeys: JourneyJson[];
   /** Live delays on the rides of the next hour: as for departure boards. */
-  live: "on" | "off" | "error";
+  live: "on" | "off" | "error" | "limited";
   /**
    * Rides live data said are cancelled, in the journeys first found: the journeys were planned
    * again without them (up to REPLANS times). Empty without live data.
@@ -309,9 +309,10 @@ export interface DeparturesResponse {
   clockChange: JourneyJson["clockChange"];
   /**
    * Live delays: "on" (asked and answered), "off" (no source configured, or the board isn't for
-   * now) or "error" (the source didn't answer; the timetable is shown as it is).
+   * now), "error" (the source didn't answer; the timetable is shown as it is) or "limited"
+   * (Golemio rate-limits the key, so it wasn't asked; the timetable is shown until the pause ends).
    */
-  live: "on" | "off" | "error";
+  live: "on" | "off" | "error" | "limited";
   feed: FeedInfo;
 }
 
@@ -623,7 +624,8 @@ export class Planner {
         this.liveErrorLogged = now.getTime();
         this.log(`live: no delays (${e.message}); showing the timetable`);
       }
-      return { known: new Map<string, LiveDeparture>(), state: "error" as const };
+      const state: PlanResponse["live"] = e instanceof RateLimitedError ? "limited" : "error";
+      return { known: new Map<string, LiveDeparture>(), state };
     }
   }
 

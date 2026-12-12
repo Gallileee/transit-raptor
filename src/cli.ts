@@ -240,7 +240,7 @@ async function departures(planner: Planner, io: Io, request: Parameters<Planner[
     io.out(`No departures from ${answer.stop} after ${answer.time} on ${answer.date}.`);
     return 1;
   }
-  const live = answer.live === "on" ? " (live)" : answer.live === "error" ? " (live delays unavailable)" : "";
+  const live = { on: " (live)", error: " (live delays unavailable)", limited: " (live delays paused: too many requests)", off: "" }[answer.live];
   io.out(`Departures from ${answer.stop}, ${answer.date} ${answer.time}${live}`);
   if (answer.clockChange) io.out(clockChangeText(answer.clockChange, "departures"));
   const width = Math.max(...answer.departures.map((d) => `${d.mode} ${d.line}`.length));

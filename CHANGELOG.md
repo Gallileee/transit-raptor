@@ -10,6 +10,11 @@
   before, a ride 32 s late showed "on time" right above "The vehicle before is late", and the
   map could name an earlier ride that wasn't the one the change depends on.
 
+- Golemio's rate limit (HTTP 429) pauses live delays for as long as its `Retry-After` asks
+  (8 s without one, at most 60 s) instead of asking again on every search and board refresh,
+  and the planner no longer sends more than the key's 20 requests in 8 s. The page, the board,
+  the API (`live: "limited"`) and the CLI say the delays are paused rather than unavailable.
+
 ## 0.9.0 (2026-12-11)
 
 The clock-change explanation now appears wherever times are shown, not only on the journey page.

@@ -8,7 +8,7 @@
  */
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type LiveDeparture, type LiveQuery, liveKey, type Realtime, RealtimeError } from "../src/realtime.js";
+import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "../src/realtime.js";
 import { plan } from "../src/raptor.js";
 import { cancelledRides, fallbackFor, journeyJson, type LegJson, Planner } from "../src/service.js";
 
@@ -176,6 +176,9 @@ describe("live delays in journeys", () => {
     expect(failed.answer.live).toBe("error");
     expect(failed.lines).toEqual(["live: no delays (HTTP 503); showing the timetable"]);
     expect(summary(failed.rides).flat().every(([, delay, canceled, risk]) => delay === null && !canceled && !risk)).toBe(true);
+    const limited = await journeys(new RateLimitedError("rate limited (429), paused for 8 s", 8_000));
+    expect([limited.answer.live, limited.lines]).toEqual(["limited", ["live: no delays (rate limited (429), paused for 8 s); showing the timetable"]]);
+    expect(summary(limited.rides)).toEqual(summary(failed.rides));
     const none = await journeys(undefined);
     expect(none.answer.live).toBe("off");
     expect(summary(none.rides)).toEqual(summary(failed.rides));

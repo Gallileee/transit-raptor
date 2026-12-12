@@ -251,7 +251,11 @@ first stop) counts as on time: PID's vehicles don't leave early, and IDOS says "
 for them. Only a board for now (within 5 minutes of the server's
 clock) asks, looking 15 minutes back for late vehicles. Answers are kept 20 s (a key may make
 20 requests in 8 s), the request gives up after 4 s, and if Golemio fails the board shows the
-timetable and says so (logged at most once a minute). The key is sent only in the
+timetable and says so (logged at most once a minute). When Golemio rate-limits the key (HTTP 429)
+nothing more is asked until its `Retry-After` has passed (8 s without one, at most 60 s), and a
+request that would be the 21st within 8 s isn't sent at all; meanwhile the pages say "live
+delays paused (too many requests to PID)" and the CLI "live delays paused: too many requests".
+A board that needs several pages fails as a whole if one of them is refused. The key is sent only in the
 `X-Access-Token` header to Golemio: never to the page, into a URL or the log. Keep it out of
 the repository, e.g. in a gitignored `.env` file.
 
