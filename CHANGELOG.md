@@ -14,6 +14,9 @@
   (8 s without one, at most 60 s) instead of asking again on every search and board refresh,
   and the planner no longer sends more than the key's 20 requests in 8 s. The page, the board,
   the API (`live: "limited"`) and the CLI say the delays are paused rather than unavailable.
+- A board or journey that may need several pages of live delays is asked for only when the key's
+  window has room for all of them. Before, the first pages could go out and a later one be
+  refused, so the board failed anyway and the spent requests made the next refusal likelier.
 
 ## 0.9.0 (2026-12-11)
 

@@ -1,5 +1,32 @@
 # Progress log
 
+## 2026-12-17 (scheduled run): a paged board checks its request budget before the first page
+
+Why: next step 3 of the 12-12 entry (code review). A board or journey wanting more than 100
+departures is asked for in pages, one request each; with the key's window nearly full the first
+pages went out, a later one was refused, the board failed anyway and the spent requests made the
+next refusal likelier.
+
+Done:
+- realtime.ts: `room(n)` fails (RateLimitedError, wait until n fit) when n more requests would go
+  over 20 in 8 s; `pages` checks `room(min(5, ceil(limit / 100)))` before the first page;
+  `spend` is `room(1)` plus counting the request.
+- README and CHANGELOG (Unreleased). Plan: docs/plans/2026-12-17-page-budget-up-front.md.
+
+Verified: typecheck clean; 331 unit tests (2 new); build; 7/7 mutants caught. No UI change.
+
+Known trade-off (code review nit): the journey query asks with limit 1000, so it needs room for
+5 requests and can be paused right after a burst where its first page alone would have fitted.
+
+Next steps:
+1. Size the journey query's limit by what its horizon needs (fewer pages to reserve), if the
+   trade-off above shows up in use.
+2. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+3. PNG icons (192 and 512 px, maskable) in the manifest, if installing the planner as an app is
+   wanted.
+
+
 ## 2026-12-12 (scheduled run): live delays pause on Golemio's rate limit, and say so
 
 Why: next step 3 of the 12-12 sprint entry. The 638-pair scan hit Golemio's limit after about
