@@ -255,7 +255,12 @@ timetable and says so (logged at most once a minute). When Golemio rate-limits t
 nothing more is asked until its `Retry-After` has passed (8 s without one, at most 60 s), and a
 request that would be the 21st within 8 s isn't sent at all; meanwhile the pages say "live
 delays paused (too many requests to PID)" and the CLI "live delays paused: too many requests".
-A board that needs several pages fails as a whole if one of them is refused. The key is sent only in the
+An answer of more than 100 departures comes in pages (at most 5, one request each), so a query
+is sent only when the window has room for every page it may need (`limit` / 100, rounded up):
+otherwise its first pages would be spent for nothing when a later one is refused. A journey's
+query may need 5, so a search right after a burst of requests can be paused where its first
+page alone would have fitted. A board that needs several pages still fails as a whole if one of
+them is refused (another board may use the room in between). The key is sent only in the
 `X-Access-Token` header to Golemio: never to the page, into a URL or the log. Keep it out of
 the repository, e.g. in a gitignored `.env` file.
 

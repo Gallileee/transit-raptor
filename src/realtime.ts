@@ -182,6 +182,8 @@ export class GolemioRealtime implements Realtime {
     const end = addMinutes(query.from, query.minutes);
     let url = first;
     let previous: string | undefined;
+    // Pages refused partway would be spent for nothing: room for all of them, or none is sent.
+    this.room(Math.min(MAX_PAGES, Math.ceil(query.limit / PAGE)));
     for (let page = 1; ; page++) {
       const { departures, count, last } = await this.ask(url);
       for (const [key, known] of departures) if (!live.has(key)) live.set(key, known);
@@ -195,19 +197,28 @@ export class GolemioRealtime implements Realtime {
     return live;
   }
 
-  /** Fails without a request while paused after a 429, or when one more would go over the key's limit. */
-  private spend(): void {
+  /**
+   * Fails while paused after a 429, or when `requests` more would go over the key's limit; the
+   * wait it gives is until that many fit in the window.
+   */
+  private room(requests: number): void {
     const now = this.now();
     if (now < this.pausedUntil) {
       const left = this.pausedUntil - now;
       throw new RateLimitedError(`rate limited (429), paused for ${seconds(left)} s`, left);
     }
     this.sent = this.sent.filter((at) => now - at < WINDOW_MS);
-    if (this.sent.length >= MAX_REQUESTS) {
-      const left = this.sent[0]! + WINDOW_MS - now;
+    const over = this.sent.length + requests - MAX_REQUESTS;
+    if (over > 0) {
+      const left = this.sent[over - 1]! + WINDOW_MS - now;
       throw new RateLimitedError(`over the key's ${MAX_REQUESTS} requests in ${WINDOW_MS / 1000} s, paused for ${seconds(left)} s`, left);
     }
-    this.sent.push(now);
+  }
+
+  /** Fails without a request (see `room`), or counts the one about to be sent. */
+  private spend(): void {
+    this.room(1);
+    this.sent.push(this.now());
   }
 
   private async ask(url: string): Promise<{ departures: Map<string, LiveDeparture>; count: number; last: string | undefined }> {

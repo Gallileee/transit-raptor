@@ -284,6 +284,44 @@ describe("GolemioRealtime", () => {
       expect(asked()).toHaveLength(2);
     });
 
+    it("sends no page when the key's window hasn't room for every page the board may need", async () => {
+      let now = 1_000_000;
+      const golemio = new GolemioRealtime(KEY, { baseUrl: base, now: () => now });
+      reply = () => ({ status: 200, body: JSON.stringify(GOLEMIO_ANSWER) });
+      for (let n = 0; n < 17; n++) {
+        await golemio.departures({ ...QUERY, from: `2026-11-10T07:${String(n).padStart(2, "0")}:00` });
+        now += 100;
+      }
+      expect(requests).toHaveLength(17);
+      requests = [];
+      reply = answering(2000);
+      // Up to 1000 wanted: 5 pages, 3 left in the window. Room for 5 once the 2nd oldest (sent at
+      // 1 000 100) is 8 s old; now is 1 001 700.
+      await expect(golemio.departures(HOUR)).rejects.toMatchObject({ retryAfterMs: 6_400, message: "over the key's 20 requests in 8 s, paused for 7 s" });
+      expect(requests).toHaveLength(0);
+      // One page wanted: there is room.
+      expect((await golemio.departures({ ...HOUR, limit: 100 })).size).toBe(100);
+      expect(requests).toHaveLength(1);
+      // 18 sent now; room for 5 once the 3rd oldest (1 000 200) is 8 s old.
+      now = 1_008_199;
+      await expect(golemio.departures(HOUR)).rejects.toBeInstanceOf(RateLimitedError);
+      now = 1_008_200;
+      expect((await golemio.departures({ ...HOUR, minutes: 24 * 60 })).size).toBe(100 + 4 * 94);
+      expect(requests).toHaveLength(6);
+    });
+
+    it("counts 101 departures wanted as two pages, and 100 as one", async () => {
+      let now = 1_000_000;
+      const golemio = new GolemioRealtime(KEY, { baseUrl: base, now: () => now });
+      for (let n = 0; n < 19; n++) await golemio.departures({ ...QUERY, from: `2026-11-10T07:${String(n).padStart(2, "0")}:00` });
+      requests = [];
+      reply = answering(2000);
+      await expect(golemio.departures({ ...HOUR, limit: 101 })).rejects.toBeInstanceOf(RateLimitedError);
+      expect(requests).toHaveLength(0);
+      expect((await golemio.departures({ ...HOUR, limit: 100 })).size).toBe(100);
+      expect(requests).toHaveLength(1);
+    });
+
     it("fails as a whole when a later page fails, and keeps nothing", async () => {
       const golemio = new GolemioRealtime(KEY, { baseUrl: base });
       reply = (req) => (requests.length === 1 ? answering(135)(req) : { status: 503, body: "{}" });
