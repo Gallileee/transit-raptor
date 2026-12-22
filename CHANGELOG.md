@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.10.0 (2026-12-22)
+
+Search by when you have to be there, not only by when you leave.
 
 - Search by arrival time: "Arrive by" on the page, `--arrive-by HH:MM` on the command line,
   `arriveBy=1` in the API. It finds the journeys that leave last and are there in time, one for
@@ -12,7 +14,6 @@
   ("This change may be missed: tram 20 is 59 s late"). Under a minute it says the seconds:
   before, a ride 32 s late showed "on time" right above "The vehicle before is late", and the
   map could name an earlier ride that wasn't the one the change depends on.
-
 - Golemio's rate limit (HTTP 429) pauses live delays for as long as its `Retry-After` asks
   (8 s without one, at most 60 s) instead of asking again on every search and board refresh,
   and the planner no longer sends more than the key's 20 requests in 8 s. The page, the board,

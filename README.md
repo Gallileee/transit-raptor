@@ -12,6 +12,9 @@ $ transit-raptor serve --gtfs data/pid          # http://127.0.0.1:8080/
 
 ![The web page: three journeys from Anděl to the airport, the selected one on the map in the lines' own colours](docs/screenshot.jpg)
 
+[Watch it in 20 seconds](https://github.com/Gallileee/transit-raptor/releases/download/v0.10.0/transit-raptor-0.10.0.mp4):
+"arrive by" on the page and on the command line.
+
 ## Why
 
 Journey planners look simple from the outside and are a classic algorithms problem on the
