@@ -75,6 +75,17 @@ describe("arriveBy", () => {
     expect(arriveBy(timetable, { ...query("Alpha", "Delta", "08:30"), skip }).map(brief)).toEqual(["08:00->08:15 1"]);
   });
 
+  it("doesn't get off where that isn't allowed, nor board where that isn't", async () => {
+    const { feed, query } = await setup();
+    // The express no longer lets anyone off at Charlie, only on.
+    const trips = feed.trips.map((t) => (t.id === "L3express" ? { ...t, canAlight: t.canAlight.map((flag, i) => (i === 1 ? 0 : flag)) } : t));
+    const timetable = buildTimetable({ ...feed, trips });
+    const direct = (from: string, to: string, by: string) => arriveBy(timetable, query(from, to, by, 0, 0)).map(brief);
+    expect(direct("Alpha", "Charlie", "08:19")).toEqual(["08:00->08:10 0"]); // tram 1, not the express at 08:18
+    expect(direct("Charlie", "Delta", "08:30")).toEqual(["08:18->08:30 0"]);
+    expect(direct("Bravo", "Charlie", "08:04")).toEqual([]); // line 8 at 08:01 doesn't pick up at Bravo
+  });
+
   it.each([false, true])("leaves as late as a search from every departure of the day finds (step-free: %s)", async (stepFree) => {
     const { feed, timetable: tt } = await setup(stepFree);
     let found = 0;

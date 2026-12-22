@@ -10,7 +10,7 @@
  * moment: the mirror boards the last vehicle that still works at every change, the ordinary
  * search the first, which leaves the most time for the next change.
  */
-import { type Journey, plan, profile, type Query, sameJourney, Search } from "./raptor.js";
+import { type Journey, plan, profile, type Query, Search } from "./raptor.js";
 import type { Footpath, Pattern, Timetable } from "./timetable.js";
 
 export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
@@ -35,7 +35,7 @@ export function arriveBy(tt: Timetable, query: ArriveQuery, list = false): Journ
     // One journey per number of transfers, each arriving before the one before it.
     const journey = search.run(-arrival).at(-1);
     search.release();
-    if (journey && !journeys.some((j) => sameJourney(j, journey))) journeys.push(journey);
+    if (journey) journeys.push(journey);
   }
   return list ? journeys.sort((a, b) => a.departure - b.departure || a.arrival - b.arrival) : journeys;
 }

@@ -171,8 +171,8 @@ async function run(argv: string[], io: Io): Promise<number> {
   }
   const nowSeconds = serviceSeconds(now, today, zone);
   // --time and --arrive-by are read off the clock, as the journeys are printed.
-  const time = deadline ?? values.time;
-  const at = time ? clockSeconds(date, parseClock(time), zone) : nowSeconds - (nowSeconds % 60);
+  const time = deadline ?? (values.time || undefined);
+  const at = time !== undefined ? clockSeconds(date, parseClock(time), zone) : nowSeconds - (nowSeconds % 60);
   const from = resolve(index, values.from, "--from");
   const to = resolve(index, values.to, "--to");
 

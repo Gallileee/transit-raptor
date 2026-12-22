@@ -435,13 +435,13 @@ export function profile(tt: Timetable, query: Query): Journey[] {
   } finally {
     search.release();
   }
-  const pareto = found.filter((j, i) => !found.some((other, o) => (o !== i && dominates(other, j)) || (o < i && sameJourney(other, j))));
+  const pareto = found.filter((j, i) => !found.some((other, o) => (o !== i && dominates(other, j)) || (o < i && same(other, j))));
   const until = query.departAt + (query.window ?? 0);
   const inside = pareto.filter((j) => j.departure <= until);
   return (inside.length > 0 ? inside : pareto).sort((a, b) => a.departure - b.departure || a.arrival - b.arrival);
 }
 
-export function sameJourney(a: Journey, b: Journey): boolean {
+function same(a: Journey, b: Journey): boolean {
   return a.departure === b.departure && a.arrival === b.arrival && a.transfers === b.transfers;
 }
 

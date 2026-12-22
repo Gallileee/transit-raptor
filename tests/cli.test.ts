@@ -59,6 +59,7 @@ describe("cli", () => {
     [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--max-transfers=-1"], "--max-transfers must be"],
     [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--max-transfers", "two"], "--max-transfers must be"],
     [["plan", "--gtfs", join(MINI, "nope"), "--from", "A", "--to", "D"], "missing stops.txt"],
+    [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", ""], 'not a time: ""'],
     [["fly"], 'unknown command "fly"'],
     [["plan", "--colour"], "Unknown option"],
   ])("rejects %j", async (args, message) => {
