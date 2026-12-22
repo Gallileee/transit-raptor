@@ -294,10 +294,45 @@ select:focus-visible,
   color: var(--muted);
 }
 
+/* "Earlier" and "Later" under the journeys, and why one of them goes no further. */
+.more {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.more[hidden] {
+  display: none;
+}
+
+.more button {
+  min-height: 44px;
+}
+
+.more button[aria-disabled="true"] {
+  color: var(--muted);
+  background: var(--bg);
+  cursor: default;
+}
+
+.more p {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 /* A journey that can't be caught any more: still readable, but not one to choose. */
 .journey.gone h2 > span:first-child {
   color: var(--muted);
   font-weight: 400;
+}
+
+.journey .late-note {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  color: var(--muted);
 }
 
 .journey .left-note {

@@ -43,7 +43,7 @@ export function arriveBy(tt: Timetable, query: ArriveQuery, list = false): Journ
 const mirrors = new WeakMap<Timetable, Timetable>();
 
 /** The timetable run backwards: built on first use, kept as long as the timetable is. */
-function mirrored(tt: Timetable): Timetable {
+export function mirrored(tt: Timetable): Timetable {
   let mirror = mirrors.get(tt);
   if (!mirror) mirrors.set(tt, (mirror = buildMirror(tt)));
   return mirror;

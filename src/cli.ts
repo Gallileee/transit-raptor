@@ -228,7 +228,7 @@ async function serve(
   if (!/^\d+$/.test(reloadText) || reload > 24 * 60) {
     throw new UsageError("--reload must be a whole number of minutes from 0 (never) to 1440");
   }
-  const planner = withRealtime(new Planner(gtfs, io.now, 2, io.err, cacheDir), io);
+  const planner = withRealtime(new Planner(gtfs, io.now, 3, io.err, cacheDir), io);
   const started = performance.now();
   await planner.load(planner.today(await planner.zone())); // fail early on a bad feed, and make the first request fast (shapes too)
   io.err(`Loaded today's timetable in ${Math.round(performance.now() - started)} ms`);

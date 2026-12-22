@@ -86,7 +86,15 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    the first, which leaves the most time to change. The mirror is built on the first such
    search (36 ms and about 26 MB for Prague, with that search) and kept with the timetable.
    Why not a second, backwards RAPTOR: [the plan](docs/plans/2026-12-22-arrive-by.md).
-7. **Step-free journeys** (`--step-free`, a checkbox on the page), for wheelchairs and prams.
+7. **Earlier and later** (`around.ts`). Every answer shows a part of one profile, so "Earlier" and
+   "Later" walk along it: the next three journeys nothing else beats, and those the short answer
+   left out between its own. Each is found from the last rather than by a range search over hour
+   after hour (from a hub, that is hundreds of searches an hour). With at most *k* changes, a later
+   departure of the profile arrives later, so the next journey is the earliest arrival from here
+   on, leaving as late as still gets there by then (the mirror again), and the one before is the
+   last to arrive any earlier. At midnight the walk goes on in the timetable of the date before or
+   after. Tests compare it with a search from every departure.
+8. **Step-free journeys** (`--step-free`, a checkbox on the page), for wheelchairs and prams.
    A second timetable is built from the same feed: trips whose vehicle can't take a wheelchair
    (`wheelchair_accessible` 2) are left out; nobody gets on or off, or walks to, a stop marked
    as having no step-free access (`wheelchair_boarding` 2; a platform without a value takes its
@@ -97,7 +105,7 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    street between the station's entrances, and the journey says so: "change platforms at
    Muzeum, out one entrance and in another" (`street: true` on the walk in the API). Stops and trips the feed says nothing about are allowed, and the page says on
    which rides access isn't confirmed (most street stops in PID).
-8. **Drawing rides along the street** (`shapes.ts`). `shapes.txt` gives every trip's line on
+9. **Drawing rides along the street** (`shapes.ts`). `shapes.txt` gives every trip's line on
    the map (Prague: 7,572 shapes, 3.3 M points). The part between where one gets on and off is
    cut out by `shape_dist_traveled`, which PID gives for every stop and shape point: a binary
    search finds the segment, and both ends are interpolated. Feeds without distances get each
@@ -111,7 +119,7 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    listed too (`passed`, with arrival times): small dots in the line's colour on the map, and
    "5 stops in between" under the ride, which opens to the list. Stops the vehicle only drives
    past (no pickup and no drop-off in `stop_times.txt`) are left out.
-9. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
+10. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
    without case, diacritics or punctuation; a unique prefix also works.
 
 ## On real data
@@ -219,7 +227,7 @@ node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reloa
 ```
 
 It loads the feed and today's timetable at start (0.3 s from the cache, about 3 s without),
-keeps the two most recently used dates in memory, and serves:
+keeps the three most recently used dates in memory, and serves:
 
 - `/`: a form (stop names suggested as you type; "Leave at" or "Arrive by"), the journeys, and the selected journey on a
   map, every leg in its line's colour from `routes.txt`, walks dashed. The search is kept in
@@ -230,7 +238,9 @@ keeps the two most recently used dates in memory, and serves:
   ahead), a notice says only some lines are included, so a better journey may be missing.
   `plan` prints the same note on stderr. A journey that has already left says so, and the first
   one that can still be caught is selected; when all have left, a button searches again from now.
-- `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]`:
+  "Earlier" and "Later" under the journeys add more on either side; the selected journey and the
+  map stay, and the URL holds the steps, so a reload or a shared link shows the same list.
+- `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]`:
   the journeys as JSON, with names, times, line colours, the line to draw (`path`: along the
   street from `shapes.txt` when `shape` is true, otherwise straight between the stops passed)
   and, per ride, `access`: `yes` (vehicle and both stops marked step-free), `no`
@@ -239,6 +249,11 @@ keeps the two most recently used dates in memory, and serves:
   and its `date` is the day before the one asked for a `time` before 03:00.
   Each journey's `left` is true when it can't be caught any more: the minute it leaves in is over,
   with the live delay of its first vehicle where that is known.
+  `earlier=N` and `later=N` (0 to 10) add N steps of three journeys before and after the ones the
+  search finds, up to the end of the service day before or after and never beyond the feed's
+  dates. Times stay in terms of `date` ("23:55 (-1)"). An added journey has `added` ("earlier" or
+  "later"), and `missesDeadline` when it arrives after an `arriveBy` time; `ends` says for each side
+  why there is no more (`{"reason":"timetable","date":"2026-12-25"}`), or null.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
@@ -334,7 +349,7 @@ node --env-file-if-exists=.env dist/bin.js serve --gtfs data/pid
 
 Bad input gets `400` with a message, and for an unknown or ambiguous stop a list of names to
 pick from; a feed that can't be loaded gets `503`. The server listens on 127.0.0.1 unless told
-otherwise, serves a fixed list of five files (no URL path reaches the file system), and sends a
+otherwise, serves a fixed list of files (no URL path reaches the file system), and sends a
 Content-Security-Policy that only allows cdnjs and the map tiles. The page writes everything it
 shows with `textContent`, and only uses a line colour if it is six hex digits.
 
@@ -388,7 +403,10 @@ fallbacks, given to the page by rewriting `/api/plan`'s answer; the way on drawn
 the journey, a cancelled ride faded, "Show on map" zooming to the way on, the warning ring at
 the change at risk (its tooltip, popup on a phone, drawn last), "Show stop on map" (zoom read
 from Leaflet's proxy element, keyboard, phone scroll, reduced motion, a zoom animation in
-progress). It runs without the internet: Leaflet is served from `node_modules`
+progress). `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
+instead", and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
+timetable's end, with a failed and an overtaken request.
+It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any
 other outside request, console error or exception fails the test. CI runs it as its own job
 and keeps the report and traces when it fails.
@@ -426,10 +444,16 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   allows 8 min for the change where IDOS allows about 3. The 8 min hold up (see PROGRESS.md,
   14 Nov): the two lifts alone take 200 s in the feed, and the street between them is 201 m on
   OpenStreetMap's footpaths (208 m here).
+- "Earlier" and "Later" go no further than the service day before and after the one searched, and
+  30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
+  the first. A journey that sets off before midnight is planned without the next date's own
+  morning trips.
 - "Already left" is as of the search: the page doesn't count on while it is open. Without live
   data (and on the command line, whose `plan` never asks for them) it goes by the timetable, so a
   late vehicle may still be there; with them, one more than 30 minutes late counts as gone.
-- Footpaths aren't chained (one walk between two vehicles), as in the paper.
+- Footpaths aren't chained (one walk between two vehicles). The paper assumes that a walk after a
+  walk is a footpath too; here it isn't, so the search keeps the soonest vehicle at a stop apart
+  from the soonest arrival, which may be on foot.
 - Journeys are planned on the timetable; live delays (with a key) are shown on them and can
   flag a change at risk, but don't change which journeys are found. A delay is taken to last to
   where one gets off.

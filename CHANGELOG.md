@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- "Earlier" and "Later" under the journeys add the next three worth taking on either side, also
+  around an empty answer and across midnight, and say when the timetable ends. In the API:
+  `earlier=N`, `later=N`, and `ends` in the answer. The steps are in the page's URL.
+- Fewer missed journeys: a stop reached on foot before a vehicle got there was no longer one to
+  walk on from off that vehicle. On PID 3 of 600 random searches change, one arriving 54 minutes
+  earlier.
+- The server keeps three dates in memory instead of two, for searches that go on into the next one.
 - Journeys that have already left say so, on the page, in the API (`left`) and on the command line:
   "arrive by" a time soon from now could list some without a word. A first vehicle that is late
   by live data hasn't left yet. The page selects the first journey that can still be caught, and

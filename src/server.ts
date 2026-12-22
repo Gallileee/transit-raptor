@@ -2,7 +2,7 @@
  * A small HTTP server: a JSON API over the planner, and the web page in web/.
  *
  *   GET /api/stops?q=andel[&date=YYYY-MM-DD]          -> ["Anděl"]
- *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]
+ *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
  *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
@@ -122,6 +122,8 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           maxTransfers: number(p.get("maxTransfers"), "maxTransfers"),
           list: flag(p.get("list")),
           stepFree: flag(p.get("stepFree")),
+          earlier: number(p.get("earlier"), "earlier"),
+          later: number(p.get("later"), "later"),
         }),
       );
       return;
