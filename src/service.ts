@@ -2,11 +2,11 @@
  * Planning as a service: the timetable of a date is loaded once and reused, and journeys are
  * turned into plain JSON (names, times, colours, coordinates) for the web page.
  */
-import { earlierJourneys, laterJourneys } from "./around.js";
-import { arriveBy } from "./arrive-by.js";
+import { type Arrivals, earlierJourneys, laterJourneys } from "./around.js";
+import { arrivingBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, coveredDates, type Feed, feedForDate, prevId } from "./gtfs.js";
-import { earliestTrip, type Journey, type Leg, plan, profile } from "./raptor.js";
+import { earliestTrip, type InPieces, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
 import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
@@ -30,7 +30,7 @@ import {
   serviceSeconds,
   wallClock,
 } from "./time.js";
-import { buildTimetable, departure as departureAt, type Timetable, viaStreet } from "./timetable.js";
+import { buildTimetable, departure as departureAt, directWalk, type Timetable, viaStreet } from "./timetable.js";
 
 /** Something the caller got wrong (an unknown stop, a malformed time): HTTP 400, not 500. */
 export class RequestError extends Error {
@@ -239,8 +239,9 @@ export interface EndJson {
   /**
    * "timetable": the timetable covers no date beyond `date`. "day": looked to the end (or the
    * start) of `date`, the day next to the one searched. "steps": the most steps were taken.
+   * "time": the search was stopped after LOOK_FOR of work; there may be more.
    */
-  reason: "timetable" | "day" | "steps";
+  reason: "timetable" | "day" | "steps" | "time";
   date: string;
 }
 
@@ -275,6 +276,11 @@ export interface PlanResponse {
   /** Whether `time` is when to be there (as asked) rather than when to leave. */
   arriveBy: boolean;
   stepFree: boolean;
+  /**
+   * When one can walk all the way, how long that takes; `journeys` are then only those that are
+   * faster than setting off on foot when they leave. Otherwise null.
+   */
+  walk: { minutes: number } | null;
   /** With `earlier` or `later`, all of them by departure. */
   journeys: PlannedJourneyJson[];
   /** Null while another step of `earlier` or `later` may add journeys, else why none will. */
@@ -383,6 +389,47 @@ const STEP = 3;
 const MAX_STEPS = 10;
 /** At most this many between the ones first found come with them (see around). */
 const MAX_BETWEEN = 30;
+/** At most this much work on each side (ms), then the answer says it stopped there. */
+const LOOK_FOR = 3_000;
+
+/**
+ * Works through a search in slices, and lets the server answer other requests between them: a
+ * list of a whole day from a hub takes seconds.
+ */
+class Slices {
+  private static readonly LENGTH = 15;
+  private since = performance.now();
+  private before = 0;
+
+  /** Milliseconds worked so far, without the time others had in between. */
+  get worked(): number {
+    return this.before + performance.now() - this.since;
+  }
+
+  /** Between two pieces of work: lets others go first once the slice is used up. */
+  async pause(): Promise<void> {
+    if (performance.now() - this.since < Slices.LENGTH) return;
+    await this.during(() => new Promise<void>((resolve) => setImmediate(resolve)));
+  }
+
+  /** Waits for something that isn't this search's work. */
+  async during<T>(wait: () => Promise<T>): Promise<T> {
+    this.before = this.worked;
+    try {
+      return await wait();
+    } finally {
+      this.since = performance.now();
+    }
+  }
+
+  async finish<T>(search: InPieces<T>): Promise<T> {
+    for (;;) {
+      const { done, value } = search.next();
+      if (done) return value;
+      await this.pause();
+    }
+  }
+}
 
 /** A service day a search looks at: the one asked about, or the one before or after it. */
 interface Day {
@@ -433,6 +480,8 @@ export class Planner {
   private reloading = false;
   /** Live delays for departure boards (Golemio with an API key), or none. */
   realtime: Realtime | undefined;
+  /** See LOOK_FOR; tests set less. */
+  lookFor = LOOK_FOR;
   private liveErrorLogged = 0;
 
   constructor(
@@ -758,25 +807,36 @@ export class Planner {
 
     // Planned on the timetable, then asked about live; rides found cancelled are planned around
     // (the trips skipped), and the new journeys asked about in turn.
+    const slices = new Slices();
+    const beyond = { dayAt: (n: number) => slices.during(() => dayAt(n)), query, short: !request.list, slices, lookFor: this.lookFor };
     const avoided: AvoidedJson[] = [];
     let found: Found[];
     let ends: PlanResponse["ends"];
     let state: PlanResponse["live"];
     for (let round = 0; ; round++) {
       const search = { ...query, window: window * 60, skip: asked.skip };
-      const first = request.arriveBy
-        ? arriveBy(asked.timetable, { ...search, arriveBy: at }, request.list)
-        : (request.list ? profile : plan)(asked.timetable, { ...search, departAt: at });
+      const first = await slices.finish(
+        request.arriveBy
+          ? arrivingBy(asked.timetable, { ...search, arriveBy: at }, request.list)
+          : (request.list ? profiling : planning)(asked.timetable, { ...search, departAt: at }),
+      );
       found = first.map((journey) => ({ day: asked, journey, added: null }));
       // Nothing worth taking leaves before the first one found (or, arriving by a time, after the
       // last one and is there in time): the others lie on both sides of it.
       const departures = first.map((j) => j.departure);
       const here = departures.length === 0 ? at : request.arriveBy ? Math.max(...departures) + 1 : Math.min(...departures);
-      const before = await around("earlier", steps.earlier, here, found, dayAt, query, !request.list);
-      const after = await around("later", steps.later, here, found, dayAt, query, !request.list);
+      // A list has everything of its window, up to a day of it: no need to look through that again.
+      const end = at + window * 60 + 1;
+      const listed = request.list && request.arriveBy ? { from: at - window * 60, until: at + 1 } : undefined;
+      const toLater = request.list && !request.arriveBy && departures.some((d) => d < end) ? end : here;
+      const before = await around("earlier", steps.earlier, here, found, { ...beyond, listed });
+      const after = await around("later", steps.later, toLater, found, beyond);
       if (before.found.length + after.found.length > 0) {
         const all = [...found, ...before.found, ...after.found];
-        // Only across midnight, where each day's timetable knows a part, can one beat another.
+        // An added one is beaten by another only across midnight, where each day's timetable knows
+        // a part. One the search itself found can be: it looked only at what leaves in its window,
+        // and 09:36->09:49 beats 09:27->09:49 from outside it. That was asked for, and may be the
+        // one selected, so it stays.
         found = all.filter((f) => !f.added || !all.some((other) => beats(other, f)));
         found.sort((a, b) => leaves(a) - leaves(b) || arrives(a) - arrives(b));
       }
@@ -787,7 +847,7 @@ export class Planner {
       for (const day of days.values()) {
         if (!day) continue;
         const journeys = found.filter((f) => f.day === day).map((f) => f.journey);
-        const live = await this.liveForJourneys(day.loaded, zone, journeys);
+        const live = await slices.during(() => this.liveForJourneys(day.loaded, zone, journeys));
         day.known = live.known;
         if (live.state !== "off" && (state === "off" || state === "on")) state = live.state;
         if (round >= REPLANS) continue;
@@ -801,6 +861,20 @@ export class Planner {
       if (cancelled === 0) break;
     }
     const now = serviceSeconds(this.now(), date, zone);
+    const walk = directWalk(asked.timetable, from.stops, to.stops);
+    const journeys: PlannedJourneyJson[] = [];
+    for (const f of found) {
+      const { day, journey: j, added } = f;
+      const json: PlannedJourneyJson = {
+        ...journeyJson(day.loaded, j, day.timetable, day.known),
+        left: hasLeft(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known)),
+        added,
+        missesDeadline: request.arriveBy === true && arrives(f) > at,
+      };
+      const fallback = fallbackFor(day.loaded, j, json, day.timetable, day.known, { ...query, skip: day.skip });
+      journeys.push(fallback ? { ...json, fallback } : json);
+      await slices.pause();
+    }
     return {
       from: from.name,
       to: to.name,
@@ -808,17 +882,8 @@ export class Planner {
       time: loaded.clock(at),
       arriveBy: request.arriveBy === true,
       stepFree,
-      journeys: found.map((f) => {
-        const { day, journey: j, added } = f;
-        const json: PlannedJourneyJson = {
-          ...journeyJson(day.loaded, j, day.timetable, day.known),
-          left: hasLeft(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known)),
-          added,
-          missesDeadline: request.arriveBy === true && arrives(f) > at,
-        };
-        const fallback = fallbackFor(day.loaded, j, json, day.timetable, day.known, { ...query, skip: day.skip });
-        return fallback ? { ...json, fallback } : json;
-      }),
+      walk: Number.isFinite(walk) ? { minutes: Math.ceil(walk / 60) } : null,
+      journeys,
       ends,
       live: state,
       avoided,
@@ -880,27 +945,40 @@ function covers({ firstDate, lastDate }: FeedInfo, date: ServiceDate): boolean {
   return !firstDate || (formatDate(date) >= firstDate && formatDate(date) <= lastDate);
 }
 
+/** What both sides of a list are searched with. */
+interface Beyond {
+  readonly dayAt: (n: number) => Promise<Day | undefined>;
+  readonly query: { from: number[]; to: number[]; maxTransfers: number };
+  readonly short: boolean;
+  readonly slices: Slices;
+  readonly lookFor: number;
+  /** Arrivals of the day asked about that are all shown already. */
+  readonly listed?: Arrivals | undefined;
+}
+
 /**
  * The next `steps` steps of journeys that leave before `here` ("earlier") or from `here` on
  * ("later"), without the ones already `shown`: from the timetable of the day asked about, then of
  * the day next to it. The short answer can show 20:06 and 20:29: later ones than both are what
- * is asked for, but the ones between would be missed, so they come too and aren't counted. A departure after midnight is looked up in the timetable of its own date,
- * which has the night's vehicles and the morning's.
+ * is asked for, but the ones between would be missed, so they come too and aren't counted. A departure
+ * after midnight is looked up in the timetable of its own date, which has the night's vehicles and
+ * the morning's.
  */
 async function around(
   side: Side,
   steps: number,
   here: number,
   shown: Found[],
-  dayAt: (n: number) => Promise<Day | undefined>,
-  query: { from: number[]; to: number[]; maxTransfers: number },
-  short: boolean,
+  { dayAt, query, short, slices, lookFor, listed }: Beyond,
 ): Promise<{ found: Found[]; end: EndJson | null }> {
   const found: Found[] = [];
   if (steps === 0) return { found, end: null };
   const times = shown.map(leaves);
   const isBeyond = side === "later" ? (f: Found) => leaves(f) > Math.max(...times) : (f: Found) => leaves(f) < Math.min(...times);
   let beyond = 0;
+  const enough = () => beyond >= steps * STEP || found.length >= steps * STEP + MAX_BETWEEN;
+  const goingOn = (date: ServiceDate): EndJson | null => (steps === MAX_STEPS ? { reason: "steps", date: formatDate(date) } : null);
+  const stopAt = slices.worked + lookFor;
   const asked = (await dayAt(0))!;
   let end: EndJson = { reason: "day", date: formatDate(asked.date) };
   const zone = asked.loaded.info.timeZone;
@@ -921,13 +999,22 @@ async function around(
     }
     end = { reason: "day", date: formatDate(date) };
     const search = { ...query, skip: day.skip };
-    for (const journey of (side === "later" ? laterJourneys : earlierJourneys)(day.timetable, search, from, until, short)) {
+    const journeys =
+      side === "later"
+        ? laterJourneys(day.timetable, search, from, until, short)
+        : earlierJourneys(day.timetable, search, from, until, short, n === 0 ? listed : undefined);
+    for (const journey of journeys) {
+      await slices.pause();
+      if (slices.worked > stopAt) {
+        // With all that was asked for, it is only not known whether there is another.
+        return { found, end: enough() ? goingOn(date) : { reason: "time", date: formatDate(date) } };
+      }
+      if (!journey) continue;
       const next: Found = { day, journey, added: side };
       if (shown.some((f) => sameTimes(f, next))) continue;
-      const enough = beyond >= steps * STEP || found.length >= steps * STEP + MAX_BETWEEN;
       // Not between two that leave in the same minute: the one left out could be the faster.
-      if (enough && Math.floor(leaves(next) / 60) !== Math.floor(leaves(found.at(-1)!) / 60)) {
-        return { found, end: steps === MAX_STEPS ? { reason: "steps", date: formatDate(date) } : null };
+      if (enough() && Math.floor(leaves(next) / 60) !== Math.floor(leaves(found.at(-1)!) / 60)) {
+        return { found, end: goingOn(date) };
       }
       found.push(next);
       if (isBeyond(next)) beyond++;

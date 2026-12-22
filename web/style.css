@@ -342,6 +342,11 @@ select:focus-visible,
   color: var(--error);
 }
 
+.walk-note {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
 .left {
   display: flex;
   flex-wrap: wrap;

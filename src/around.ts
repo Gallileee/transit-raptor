@@ -12,11 +12,18 @@
  * arrival (an ordinary search), leaving as late as still gets there by then (a search on the
  * mirrored timetable, arrive-by.ts); and the one before it is the last to arrive any earlier. The
  * next journey of the profile is the nearest over all k.
+ *
+ * Where one can walk all the way, a journey is worth taking only if it is faster than that. An
+ * ordinary search compares it with a walk that sets off when the search starts, not when the
+ * journey leaves, so it can't tell what the next one is. There the range search does the work: it
+ * starts at every departure, and is quick, as nothing further away than the walk matters.
+ *
+ * All of it in pieces: the generators yield undefined between searches, for the caller to pause.
  */
 import { mirrored } from "./arrive-by.js";
-import { type Journey, type Query, Search, withoutDetours } from "./raptor.js";
+import { type Journey, profiling, type Query, Search, withoutDetours } from "./raptor.js";
 import { DAY } from "./time.js";
-import type { Timetable } from "./timetable.js";
+import { directWalk, type Timetable } from "./timetable.js";
 
 /** The search to continue, without its time. */
 export type Endpoints = Omit<Query, "departAt" | "window">;
@@ -52,13 +59,30 @@ function shownOf(found: Journey[], departure: number, short: boolean): Set<Journ
   return new Set(short ? withoutDetours(found, departure) : found);
 }
 
+const HOUR = 3600;
+
+/** Every journey worth taking that leaves in [from, until), by departure, where one can also walk. */
+function* fasterThanWalking(tt: Timetable, query: Endpoints, from: number, until: number): Generator<undefined, Journey[]> {
+  // As far as the walk takes beyond the end: a journey can be beaten by one that leaves after it.
+  const window = until - 1 - from + directWalk(tt, query.from, query.to);
+  const found = yield* profiling(tt, { ...query, departAt: from, window });
+  return found.filter((j) => j.departure < until);
+}
+
 /**
  * Every journey worth taking that leaves in [from, until), by departure. `short`: without those the
  * short answer leaves out, as a direct night bus hours after the journeys with a change.
  */
-export function* laterJourneys(tt: Timetable, query: Endpoints, from: number, until: number, short: boolean): Generator<Journey> {
+export function* laterJourneys(tt: Timetable, query: Endpoints, from: number, until: number, short: boolean): Generator<Journey | undefined> {
+  if (directWalk(tt, query.from, query.to) < Infinity) {
+    for (const end = Math.min(until, 3 * DAY); from < end; from += HOUR) {
+      yield* yield* fasterThanWalking(tt, query, from, Math.min(from + HOUR, end));
+    }
+    return;
+  }
   const lastDeparture = lastDepartures(tt, query);
   while (from < until) {
+    yield;
     const firsts = searchFrom(tt, query, from).map((j) => ({ transfers: j.transfers, departure: lastDeparture(j.arrival, j.transfers) }));
     const departure = Math.min(...firsts.map((f) => f.departure));
     if (departure < from || departure >= until) return; // Infinity when there are none
@@ -70,19 +94,37 @@ export function* laterJourneys(tt: Timetable, query: Endpoints, from: number, un
   }
 }
 
-/** Every journey worth taking that leaves in [from, until), the last one first. `short`: as above. */
-export function* earlierJourneys(tt: Timetable, query: Endpoints, from: number, until: number, short: boolean): Generator<Journey> {
+/** Arrivals in [from, until). */
+export interface Arrivals {
+  readonly from: number;
+  readonly until: number;
+}
+
+/**
+ * Every journey worth taking that leaves in [from, until), the last one first. `short`: as above.
+ * Those that arrive in `listed` are known already, and passed over (or not, where one can walk).
+ */
+export function* earlierJourneys(tt: Timetable, query: Endpoints, from: number, until: number, short: boolean, listed?: Arrivals): Generator<Journey | undefined> {
+  if (directWalk(tt, query.from, query.to) < Infinity) {
+    for (; from < until; until -= HOUR) {
+      yield* (yield* fasterThanWalking(tt, query, Math.max(from, until - HOUR), until)).reverse();
+    }
+    return;
+  }
   const lastDeparture = lastDepartures(tt, query);
   // What leaves from `until` on; to be worth taking, one that leaves before has to arrive before.
+  const isListed = (arrival: number) => listed !== undefined && arrival >= listed.from && arrival < listed.until;
+  const before = (arrival: number) => (isListed(arrival - 1) ? listed!.from - 1 : arrival - 1);
   const latest = until + 3 * DAY;
   let best = arrivals(query, searchFrom(tt, query, until));
   for (;;) {
-    const departure = Math.max(...best.map((arrival, k) => lastDeparture(Math.min(arrival - 1, latest), k)));
+    yield;
+    const departure = Math.max(...best.map((arrival, k) => lastDeparture(Math.min(before(arrival), latest), k)));
     if (departure < from || departure >= until) return; // -Infinity when there are none
     until = departure;
     const found = searchFrom(tt, query, departure);
     const shown = shownOf(found, departure, short);
-    yield* found.filter((j) => j.arrival < best[j.transfers]! && shown.has(j));
+    yield* found.filter((j) => j.arrival < best[j.transfers]! && !isListed(j.arrival) && shown.has(j));
     best = arrivals(query, found);
   }
 }

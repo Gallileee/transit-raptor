@@ -5,6 +5,11 @@
 - "Earlier" and "Later" under the journeys add the next three worth taking on either side, also
   around an empty answer and across midnight, and say when the timetable ends. In the API:
   `earlier=N`, `later=N`, and `ends` in the answer. The steps are in the page's URL.
+- Between places within walking distance, the page, the API (`walk`) and the command line say how
+  long the walk is, and that only journeys faster than it are listed. Before, "No journey" could
+  mean "just walk".
+- A long search no longer keeps the server from answering other requests.
+- The journey selected is kept in the page's URL.
 - Fewer missed journeys: a stop reached on foot before a vehicle got there was no longer one to
   walk on from off that vehicle. On PID 3 of 600 random searches change, one arriving 54 minutes
   earlier.

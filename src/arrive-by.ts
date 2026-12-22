@@ -10,7 +10,7 @@
  * moment: the mirror boards the last vehicle that still works at every change, the ordinary
  * search the first, which leaves the most time for the next change.
  */
-import { type Journey, plan, profile, type Query, Search } from "./raptor.js";
+import { finish, type InPieces, type Journey, planning, profiling, type Query, Search } from "./raptor.js";
 import type { Footpath, Pattern, Timetable } from "./timetable.js";
 
 export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
@@ -26,9 +26,13 @@ export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
  * in the window, by departure.
  */
 export function arriveBy(tt: Timetable, query: ArriveQuery, list = false): Journey[] {
+  return finish(arrivingBy(tt, query, list));
+}
+
+export function* arrivingBy(tt: Timetable, query: ArriveQuery, list = false): InPieces<Journey[]> {
   const { from, to, arriveBy: by, ...rest } = query;
   const back: Query = { ...rest, from: to, to: from, departAt: -by };
-  const found = list ? profile(mirrored(tt), back) : plan(mirrored(tt), back);
+  const found = yield* (list ? profiling : planning)(mirrored(tt), back);
   const journeys: Journey[] = [];
   for (const { arrival, transfers } of found) {
     const search = new Search(tt, { ...rest, from, to, departAt: -arrival, maxTransfers: transfers });
@@ -36,6 +40,7 @@ export function arriveBy(tt: Timetable, query: ArriveQuery, list = false): Journ
     const journey = search.run(-arrival).at(-1);
     search.release();
     if (journey) journeys.push(journey);
+    yield;
   }
   return list ? journeys.sort((a, b) => a.departure - b.departure || a.arrival - b.arrival) : journeys;
 }

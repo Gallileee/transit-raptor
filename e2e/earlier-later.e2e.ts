@@ -45,6 +45,42 @@ test("add journeys by keyboard; the selected one, the map and the focus stay, an
   await expect(page.locator("#results li.journey").first().locator(".stop-link").first()).toHaveAttribute("href", /date=2026-11-09&time=08%3A05/);
 });
 
+test("the selected journey is in the URL, unless it is the one suggested", async ({ page }) => {
+  await page.goto(searchUrl(search));
+  await expect(selected(page)).toHaveText("08:05 → 08:30"); // first of the short answer, which goes by changes
+  const chosen = () => new URL(page.url()).searchParams.get("journey");
+  expect(chosen()).toBeNull();
+  await later(page).click();
+  await expect(headings(page)).toHaveCount(5);
+  await expect(selected(page)).toHaveText("08:05 → 08:30");
+  expect(chosen()).toBe("08:05-08:30-300");
+  await page.reload();
+  await expect(headings(page)).toHaveCount(5);
+  await expect(selected(page)).toHaveText("08:05 → 08:30");
+  await page.locator("#results li.journey").nth(4).click();
+  await page.reload();
+  await expect(selected(page)).toHaveText("08:00 (+1) → 08:15 (+1)");
+  await page.getByRole("button", { name: "Find journeys" }).click();
+  await expect(headings(page)).toHaveCount(2);
+  expect(chosen()).toBeNull();
+});
+
+test("a place within walking distance: says how long the walk is, and that it is faster", async ({ page }) => {
+  await page.goto(searchUrl({ from: "bravo", to: "bravo gate", date: "2026-11-10", time: "08:00" }));
+  await expect(page.getByRole("status")).toHaveText("No journey from Bravo to Bravo Gate is faster than walking, about 1 min.");
+  await later(page).click();
+  await expect(page.getByText("No later journeys faster than walking up to the end of 11 Nov 2026.")).toBeVisible();
+
+  await page.route("**/api/plan?*", async (route) => {
+    const response = await route.fetch();
+    const body = { ...(await response.json()), walk: { minutes: 7 }, ends: { earlier: { reason: "time", date: "2026-11-10" }, later: null } };
+    await route.fulfill({ response, json: body });
+  });
+  await page.goto(searchUrl(search));
+  await expect(page.getByText("On foot it is about 7 min. Only journeys faster than that are listed.")).toBeVisible();
+  await expect(page.getByText("Stopped here, as looking further took too long: search from an earlier time to go on.")).toBeVisible();
+});
+
 test("say why they end, and stay for the focus", async ({ page }) => {
   await page.goto(searchUrl({ ...search, date: "2026-11-30" }));
   await later(page).press("Enter");

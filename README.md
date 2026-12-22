@@ -92,7 +92,8 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    after hour (from a hub, that is hundreds of searches an hour). With at most *k* changes, a later
    departure of the profile arrives later, so the next journey is the earliest arrival from here
    on, leaving as late as still gets there by then (the mirror again), and the one before is the
-   last to arrive any earlier. At midnight the walk goes on in the timetable of the date before or
+   last to arrive any earlier. Where one can walk all the way, only journeys faster than walking
+   count, and a range search finds them (quickly: nothing further away than the walk matters). At midnight the walk goes on in the timetable of the date before or
    after. Tests compare it with a search from every departure.
 8. **Step-free journeys** (`--step-free`, a checkbox on the page), for wheelchairs and prams.
    A second timetable is built from the same feed: trips whose vehicle can't take a wheelchair
@@ -241,7 +242,8 @@ keeps the three most recently used dates in memory, and serves:
   `plan` prints the same note on stderr. A journey that has already left says so, and the first
   one that can still be caught is selected; when all have left, a button searches again from now.
   "Earlier" and "Later" under the journeys add more on either side; the selected journey and the
-  map stay, and the URL holds the steps, so a reload or a shared link shows the same list.
+  map stay, and the URL holds the steps, so a reload or a shared link shows the same list,
+  with the same journey selected (`journey=`, when it isn't the one the page would select).
 - `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]`:
   the journeys as JSON, with names, times, line colours, the line to draw (`path`: along the
   street from `shapes.txt` when `shape` is true, otherwise straight between the stops passed)
@@ -255,7 +257,11 @@ keeps the three most recently used dates in memory, and serves:
   search finds, up to the end of the service day before or after and never beyond the feed's
   dates. Times stay in terms of `date` ("23:55 (-1)"). An added journey has `added` ("earlier" or
   "later"), and `missesDeadline` when it arrives after an `arriveBy` time; `ends` says for each side
-  why there is no more (`{"reason":"timetable","date":"2026-12-25"}`), or null.
+  why there is no more (`{"reason":"timetable","date":"2026-12-25"}`), or null. Each side is
+  searched for at most 3 s of work; `"reason":"time"` then says it was stopped, not that there is
+  nothing more. Searches run in slices of about 15 ms, so other requests are answered meanwhile.
+  `walk` is null, or `{"minutes":4}` when one can walk all the way: `journeys` are then only the
+  ones faster than setting off on foot when they leave, and the page and the command line say so.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
@@ -447,6 +453,10 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   allows 8 min for the change where IDOS allows about 3. The 8 min hold up (see PROGRESS.md,
   14 Nov): the two lifts alone take 200 s in the feed, and the street between them is 201 m on
   OpenStreetMap's footpaths (208 m here).
+- "Every journey" lists what leaves in the window asked for. One of them can be beaten by a journey
+  just outside it (09:27->09:49 by 09:36->09:49); when "Later" adds that one, both stay.
+- The first search on a date still builds its timetable in one go: up to a second (step-free,
+  Prague) in which nothing else is answered.
 - "Earlier" and "Later" go no further than the service day before and after the one searched, and
   30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
   the first. A journey that sets off before midnight is planned without the next date's own

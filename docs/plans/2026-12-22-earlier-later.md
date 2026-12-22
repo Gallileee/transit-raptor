@@ -33,6 +33,17 @@ step stop between two that leave in the same minute.
 forgot a vehicle's arrival at a stop reached sooner on foot in an earlier round, though only from
 the vehicle may one walk on. Fixed in raptor.ts, as the real feed showed (Zdická to Kobylisy).
 
+**Within walking distance** (added after independent testing) a search from a fixed time says
+nothing when walking right away is faster than waiting for the next vehicle, though that vehicle is
+faster than walking later. "Later" took the empty answer for the end of the day. A journey is worth
+taking there if it beats setting off on foot when it leaves, which is also what the first list
+shows; a range search over hour after hour finds these. The walk itself isn't listed (it leaves at any
+time) but said above the list: "On foot it is about 4 min."
+
+**Bounded work** (also after testing: one request blocked the server for 16 s). Searches are
+generators that the server runs in slices of 15 ms, letting other requests in between; each side
+stops after 3 s of its own work and says so. A list's own window isn't walked through again.
+
 - The API takes `earlier=N` and `later=N` (steps of three) with the search as it was. The answer is
   a function of the URL: a reload or a shared link gives the same list, and cancelled trips, live
   delays and "already left" work for the added journeys as for the rest.

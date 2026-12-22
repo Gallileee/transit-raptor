@@ -443,10 +443,31 @@ function dominates(a: Journey, b: Journey): boolean {
  * when nothing leaves inside it.
  */
 export function profile(tt: Timetable, query: Query): Journey[] {
+  return finish(profiling(tt, query));
+}
+
+/**
+ * A search in pieces of a few milliseconds: it yields after each, and returns its answer. The
+ * server answers other requests in between (service.ts), as a day from a hub takes seconds.
+ */
+export type InPieces<T> = Generator<undefined, T>;
+
+/** The answer of a search in pieces, without a pause. */
+export function finish<T>(search: InPieces<T>): T {
+  for (;;) {
+    const { done, value } = search.next();
+    if (done) return value;
+  }
+}
+
+export function* profiling(tt: Timetable, query: Query): InPieces<Journey[]> {
   const search = new Search(tt, query);
   const found: Journey[] = [];
   try {
-    for (const t of departureTimes(tt, query)) found.push(...search.run(t));
+    for (const t of departureTimes(tt, query)) {
+      found.push(...search.run(t));
+      yield;
+    }
   } finally {
     search.release();
   }
@@ -477,7 +498,11 @@ function once(tt: Timetable, query: Query): Journey[] {
  * one isn't told to leave earlier than needed. Useless detours are dropped (see withoutDetours).
  */
 export function plan(tt: Timetable, query: Query): Journey[] {
-  const candidates = (query.window ?? 0) > 0 ? profile(tt, query) : once(tt, query);
+  return finish(planning(tt, query));
+}
+
+export function* planning(tt: Timetable, query: Query): InPieces<Journey[]> {
+  const candidates = (query.window ?? 0) > 0 ? yield* profiling(tt, query) : once(tt, query);
   const byTransfers = new Map<number, Journey>();
   for (const j of candidates) {
     const known = byTransfers.get(j.transfers);

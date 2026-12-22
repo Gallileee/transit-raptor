@@ -15,7 +15,7 @@ Done:
 - `npm run icons`, three PNGs, manifest.
 - Plan: docs/plans/2026-12-22-earlier-later.md.
 
-Verified: typecheck; 383 unit tests; build; 84 e2e (Edge). On the PID feed of 12-25 Dec:
+Verified: typecheck; 386 unit tests; build; 86 e2e (Edge). On the PID feed of 12-25 Dec:
 - Earlier and later, two steps each way, 195 random searches on 23 Dec (every journey or not, both
   directions, step-free or not): all ended; for the 26 small enough to also search from every
   departure, none of the journeys added was wrong and none was missing.
@@ -24,6 +24,11 @@ Verified: typecheck; 383 unit tests; build; 84 e2e (Edge). On the PID feed of 12
 - With a stand-in Golemio making everything 5 minutes late, a bus of 19:46 wasn't "already left" at
   19:48. Page in Tokyo's and New York's time, at 1440 and 375 px, no console errors.
 - The browser's own installability check has no objection on localhost.
+
+After independent testing (same day): places within walking distance, a server blocked for 16 s by
+one request, the selected journey over a reload. See the plan, "Within walking distance" and
+"Bounded work". Random small networks, many of their stops within walking distance, now match a
+search written another way (tests/networks.test.ts), and so do 23 walkable pairs of the PID feed.
 
 Not verified: installing on a real Android phone (needs HTTPS or a forwarded port); Golemio itself.
 

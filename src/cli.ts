@@ -20,7 +20,7 @@ import { GolemioRealtime } from "./realtime.js";
 import { hasLeft, Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import { clockChangeBetween, clockFor, clockSeconds, dateIn, deadline, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
-import { buildTimetable } from "./timetable.js";
+import { buildTimetable, directWalk } from "./timetable.js";
 
 const USAGE = `Usage:
   transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD]
@@ -194,12 +194,19 @@ async function run(argv: string[], io: Io): Promise<number> {
   if (note) io.err(note);
   const clock = clockFor(date, zone);
   const goal = arrive ? `arriving by ${clock(at)}` : "";
+  const walk = directWalk(timetable, from.stops, to.stops);
+  const onFoot = Number.isFinite(walk) ? `about ${Math.ceil(walk / 60)} min` : "";
   if (journeys.length === 0) {
     const how = values["step-free"] ? " step-free" : "";
+    if (onFoot) {
+      io.out(`No${how} journey from ${from.name} to ${to.name}${goal && ` ${goal}`} is faster than walking, ${onFoot}.`);
+      return 1;
+    }
     io.out(`No${how} journey from ${from.name} to ${to.name}${goal && ` ${goal}`} with at most ${maxTransfers} transfers.`);
     return 1;
   }
   io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${goal && `, ${goal}`}`);
+  if (onFoot) io.out(`On foot it is ${onFoot}; only journeys faster than that are listed.`);
   // This command asks for no live data, so a late vehicle may still be there.
   const left = journeys.map((j) => hasLeft(j, serviceSeconds(now, date, zone)));
   const allLeft = left.every(Boolean);

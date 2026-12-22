@@ -72,6 +72,30 @@ describe("earlier and later journeys", () => {
     });
   });
 
+  it("go past the times walking is faster, where one can walk all the way", async () => {
+    // Bravo to Bravo Gate is a minute on foot, or half of one by bus, at 12:00 and 13:00.
+    const bus = "\nW1,12:00:00,12:00:00,B1,1,0,0,\nW1,12:00:30,12:00:30,G,2,0,0,\nW2,13:00:00,13:00:00,B1,1,0,0,\nW2,13:00:30,13:00:30,G,2,0,0,\n";
+    await withFeed("trips.txt", (text) => `${text.trimEnd()}\nL8,WK,W1,Gate,,\nL8,WK,W2,Gate,,\n`, async (other) => {
+      const walk = { from: "bravo", to: "bravo gate", time: "09:00" };
+      const { answer, list } = await ask(walk, other);
+      expect([list, answer.walk]).toEqual([[], { minutes: 1 }]); // setting off now, one is there on foot long before
+      const brief = async (more: object) => (await ask({ ...walk, ...more }, other)).list.map((l) => l.split("->")[0]);
+      expect(await brief({ later: 1 })).toEqual(["12:00", "13:00", "12:00 (+1)"]);
+      expect(await brief({ earlier: 1 })).toEqual(["12:00 (-1)", "13:00 (-1)"]);
+      expect(await brief({ window: 240, list: true })).toEqual(["12:00", "13:00"]);
+      expect(await brief({ time: "12:30", arriveBy: true, window: 60, later: 1 })).toEqual(["12:00", "13:00", "12:00 (+1)", "13:00 (+1)"]);
+    }, (text) => text.trimEnd() + bus);
+    expect((await ask()).answer.walk).toBeNull();
+  });
+
+  it("stop after so much work, and say so", async () => {
+    const short = new Planner(MINI, now, 3);
+    short.lookFor = -1;
+    const { answer, list } = await ask({ later: 1 }, short);
+    expect(list).toHaveLength(2);
+    expect(answer.ends).toEqual({ earlier: null, later: { reason: "time", date: "2026-11-10" } });
+  });
+
   it("don't keep one that the next date's timetable beats", async () => {
     // A bus of each date's own at 00:02, there at 00:20: before the one that leaves at 23:55.
     const early = "\nL3holiday,00:02:00,00:02:00,A,10,0,0,\nL3holiday,00:20:00,00:20:00,D,30,0,0,\n";
@@ -95,8 +119,8 @@ describe("earlier and later journeys", () => {
     const tt = buildTimetable({ ...feed, trips });
     const query = { from: [feed.stopById.get("A")!], to: [feed.stopById.get("D")!], maxTransfers: 4 };
     const brief = (short: boolean) => [
-      [...laterJourneys(tt, query, at(7, 0), at(9, 0), short)].map((j) => formatClock(j.departure)),
-      [...earlierJourneys(tt, query, at(7, 0), at(9, 0), short)].map((j) => formatClock(j.departure)),
+      [...laterJourneys(tt, query, at(7, 0), at(9, 0), short)].flatMap((j) => (j ? [formatClock(j.departure)] : [])),
+      [...earlierJourneys(tt, query, at(7, 0), at(9, 0), short)].flatMap((j) => (j ? [formatClock(j.departure)] : [])),
     ];
     expect(brief(false)).toEqual([["07:59", "08:00", "08:10"], ["08:10", "08:00", "07:59"]]);
     expect(brief(true)).toEqual([["08:00", "08:10"], ["08:10", "08:00"]]);
