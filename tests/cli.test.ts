@@ -59,12 +59,42 @@ describe("cli", () => {
     [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--max-transfers=-1"], "--max-transfers must be"],
     [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--max-transfers", "two"], "--max-transfers must be"],
     [["plan", "--gtfs", join(MINI, "nope"), "--from", "A", "--to", "D"], "missing stops.txt"],
+    [["plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", ""], 'not a time: ""'],
     [["fly"], 'unknown command "fly"'],
     [["plan", "--colour"], "Unknown option"],
   ])("rejects %j", async (args, message) => {
     const { code, err } = await run(...args);
     expect(code).toBe(2);
     expect(err).toContain(message);
+  });
+
+  it("--arrive-by plans backwards from when to be there", async () => {
+    const { code, out } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", "08:30");
+    expect(code).toBe(0);
+    const lines = out.split("\n");
+    expect(lines[0]).toBe("Alpha -> Delta, Náměstí, 2026-11-10, arriving by 08:30");
+    expect(lines.filter((l) => /^\d\d:\d\d -> /.test(l))).toEqual(["08:05 -> 08:30  (25 min, direct)", "08:10 -> 08:25  (15 min, 1 transfer)"]);
+    const { out: all } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", "08:30", "--list");
+    expect(all).toContain("08:00 -> 08:15");
+  });
+
+  it("--arrive-by says when nothing gets there in time", async () => {
+    const { code, out } = await run("plan", "--gtfs", MINI, "--from", "Charlie", "--to", "Echo", "--arrive-by", "08:39");
+    expect(code).toBe(1);
+    expect(out).toBe("No journey from Charlie to Echo arriving by 08:39 with at most 4 transfers.");
+  });
+
+  it("--arrive-by shortly after midnight looks at the evening before", async () => {
+    const { code, out } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--date", "2026-11-11", "--arrive-by", "00:20");
+    expect(code).toBe(0);
+    expect(out).toMatch(/^Alpha -> Delta, Náměstí, 2026-11-10, arriving by 00:20 \(\+1\)\n/);
+    expect(out).toContain("08:10 -> 08:25");
+  });
+
+  it("--arrive-by and --time don't go together", async () => {
+    const { code, err } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", "08:30", "--time", "08:00");
+    expect(code).toBe(2);
+    expect(err).toContain("--time and --arrive-by don't go together");
   });
 
   it("lists stops", async () => {

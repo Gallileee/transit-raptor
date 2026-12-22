@@ -2,8 +2,8 @@
 
 A journey planner for public transport, built on the **RAPTOR** algorithm and real timetables
 in the **GTFS** format. Point it at Prague's PID timetable, name two stops, and it finds the
-connections: the fastest one for each number of transfers. On the command line, or on a web
-page with a map:
+connections: the fastest one for each number of transfers, leaving at a time you give or
+arriving by one. On the command line, or on a web page with a map:
 
 ```
 $ transit-raptor plan --gtfs data/pid --from "Anděl" --to "Letiště" --time 08:00
@@ -74,7 +74,16 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    which now also leaves as late as possible; `--list` shows the whole profile. One subtlety
    from the paper: a label may only be compared with labels of its own round, or a later
    departure with more changes would hide an earlier direct one (there is a test for that).
-6. **Step-free journeys** (`--step-free`, a checkbox on the page), for wheelchairs and prams.
+6. **Arriving by a time** (`arrive-by.ts`): "at the airport by 09:00, when do I leave?" is
+   answered by the same RAPTOR on the timetable *mirrored in time*: time *t* becomes *−t*, every
+   trip runs its stops backwards, every footpath turns round. The earliest arrival from the
+   destination there is the latest departure to the destination here. The mirror only says when
+   to leave; the journey comes from an ordinary search from that moment, because the mirror
+   would take the last vehicle that still works at every change and the ordinary search takes
+   the first, which leaves the most time to change. The mirror is built on the first such
+   search (36 ms and about 26 MB for Prague, with that search) and kept with the timetable.
+   Why not a second, backwards RAPTOR: [the plan](docs/plans/2026-12-22-arrive-by.md).
+7. **Step-free journeys** (`--step-free`, a checkbox on the page), for wheelchairs and prams.
    A second timetable is built from the same feed: trips whose vehicle can't take a wheelchair
    (`wheelchair_accessible` 2) are left out; nobody gets on or off, or walks to, a stop marked
    as having no step-free access (`wheelchair_boarding` 2; a platform without a value takes its
@@ -85,7 +94,7 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    street between the station's entrances, and the journey says so: "change platforms at
    Muzeum, out one entrance and in another" (`street: true` on the walk in the API). Stops and trips the feed says nothing about are allowed, and the page says on
    which rides access isn't confirmed (most street stops in PID).
-7. **Drawing rides along the street** (`shapes.ts`). `shapes.txt` gives every trip's line on
+8. **Drawing rides along the street** (`shapes.ts`). `shapes.txt` gives every trip's line on
    the map (Prague: 7,572 shapes, 3.3 M points). The part between where one gets on and off is
    cut out by `shape_dist_traveled`, which PID gives for every stop and shape point: a binary
    search finds the segment, and both ends are interpolated. Feeds without distances get each
@@ -99,7 +108,7 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    listed too (`passed`, with arrival times): small dots in the line's colour on the map, and
    "5 stops in between" under the ride, which opens to the list. Stops the vehicle only drives
    past (no pickup and no drop-off in `stop_times.txt`) are left out.
-8. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
+9. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
    without case, diacritics or punctuation; a unique prefix also works.
 
 ## On real data
@@ -115,6 +124,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Shapes | 7,572 shapes, 3.28 M points, 1.1 s, 43 MB kept; 52,251 of 52,273 trips of a day fit their shape |
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
 | One query | 4.1 ms median (p90 6.5) for one departure; 5.5 ms median (p90 26) over a 60-minute window (rRAPTOR); 300 random queries, 16 Nov (were 9.3 and 11.7 before flat arrays and reused labels) |
+| One query by arrival | 13.9 ms median (p90 28) for the last departure, 22 ms (p90 61) over a 60-minute window; forward searches in the same run 9.6 ms (p90 39); 300 random queries, 22 Dec |
 
 Compared with the official planner ([IDOS for PID](https://idos.cz/pid/spojeni/)) on Tuesday
 10 Nov 2026, every vehicle and arrival time below is the same to the minute:
@@ -161,6 +171,7 @@ npm run fetch-pid          # downloads Prague's timetable (~50 MB) into data/pid
 node dist/bin.js plan --gtfs data/pid --from "Anděl" --to "Muzeum" --time 8:00
 node dist/bin.js plan --gtfs data/pid --from "Anděl" --to "Muzeum" --date 2026-11-14 --max-transfers 1
 node dist/bin.js plan --gtfs data/pid --from "Anděl" --to "Letiště" --time 8:00 --list   # the next hour
+node dist/bin.js plan --gtfs data/pid --from "Anděl" --to "Letiště" --arrive-by 9:00     # be there by nine
 node dist/bin.js plan --gtfs data/pid --from "Hlavní nádraží" --to "Křižíkova" --step-free
 node dist/bin.js stops --gtfs data/pid --search "nadrazi"
 node dist/bin.js departures --gtfs data/pid --stop "Anděl" --limit 8      # the next departures
@@ -172,6 +183,9 @@ CI runner on UTC still plans for Prague's today and now. `--time` and the printe
 clock's, also on the nights it changes (see Limitations). `--window MIN` (default 60) is how far after `--time`
 departures are considered; `--window 0` leaves as early as possible. `--list` prints every
 journey worth taking in the window instead of the best per number of transfers.
+`--arrive-by HH:MM` instead of `--time` finds the journeys that leave last and are there by
+then; `--window` is then how long before it they may arrive. A deadline before 03:00 belongs to
+the evening before: the answer is dated that day, and its times after midnight are marked "(+1)".
 `--step-free` keeps to step-free vehicles, stops and changes. The first run on a feed writes
 a binary cache into `DIR/.transit-raptor-cache/` (about 80 MB for Prague; `--cache DIR` puts it
 elsewhere, `--no-cache` reads the CSV files and writes nothing); later runs start in well under a
@@ -194,6 +208,8 @@ Exit codes: `0` journeys found, `1` no journey, `2` bad input or feed.
 
 ### The web page
 
+!["Arrive by" 09:00 at the airport: a direct bus at 07:58, or leaving at 08:20 with one change, shown on the map](docs/arrive-by.jpg)
+
 ```bash
 node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reload 5]
 ```
@@ -201,7 +217,7 @@ node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reloa
 It loads the feed and today's timetable at start (0.3 s from the cache, about 3 s without),
 keeps the two most recently used dates in memory, and serves:
 
-- `/`: a form (stop names suggested as you type), the journeys, and the selected journey on a
+- `/`: a form (stop names suggested as you type; "Leave at" or "Arrive by"), the journeys, and the selected journey on a
   map, every leg in its line's colour from `routes.txt`, walks dashed. The search is kept in
   the URL, so a result can be shared or bookmarked. The footer says which timetable is in use:
   the dates it covers and when the server loaded it, in red once its last date has passed. A
@@ -209,11 +225,13 @@ keeps the two most recently used dates in memory, and serves:
   journeys there (PID's trains are published for the whole year, everything else two weeks
   ahead), a notice says only some lines are included, so a better journey may be missing.
   `plan` prints the same note on stderr.
-- `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]`:
+- `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]`:
   the journeys as JSON, with names, times, line colours, the line to draw (`path`: along the
   street from `shapes.txt` when `shape` is true, otherwise straight between the stops passed)
   and, per ride, `access`: `yes` (vehicle and both stops marked step-free), `no`
   or `unknown`. The step-free timetable of a date is built on its first use (~0.4 s) and kept.
+  With `arriveBy=1`, `time` (then required) is when to be there; the answer repeats `arriveBy`,
+  and its `date` is the day before the one asked for a `time` before 03:00.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
@@ -401,6 +419,8 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   allows 8 min for the change where IDOS allows about 3. The 8 min hold up (see PROGRESS.md,
   14 Nov): the two lifts alone take 200 s in the feed, and the street between them is 201 m on
   OpenStreetMap's footpaths (208 m here).
+- A search by arrival doesn't say when its journeys have already left: "arrive by" a time soon
+  from now can list some that have.
 - Footpaths aren't chained (one walk between two vehicles), as in the paper.
 - Journeys are planned on the timetable; live delays (with a key) are shown on them and can
   flag a change at risk, but don't change which journeys are found. A delay is taken to last to

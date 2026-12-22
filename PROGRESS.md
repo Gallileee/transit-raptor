@@ -1,5 +1,28 @@
 # Progress log
 
+## 2026-12-22 (scheduled run): arrive by
+
+Why: every search started from a departure time; "I have to be there by 09:00" is the other half
+of what a journey planner is for. The next steps left from 12-17 were small or waited for the owner.
+
+Done:
+- arrive-by.ts: the same RAPTOR on the timetable mirrored in time says when to leave, an ordinary
+  search from then says what to take. raptor.ts is unchanged.
+- CLI `--arrive-by`, API `arriveBy=1`, page "Leave at / Arrive by" (radio buttons, in the URL).
+- time.ts `deadline`: before 03:00 the search is on the service day before, where the evening's
+  trips are (found in code review: "by 00:10" said "no journey").
+- Plan and decision: docs/plans/2026-12-22-arrive-by.md.
+
+Verified: see the PR. On the real PID feed, 300 random searches (22 Dec): none arrives late, and
+from one second after each found departure nothing gets there in time.
+
+Next steps:
+1. Say on the page when a journey found by arrival has already left (or leave it out).
+2. "Earlier" and "Later" buttons under the journeys, now that both directions can be searched.
+3. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+4. PNG icons (192 and 512 px, maskable) in the manifest, if installing the planner is wanted.
+
 ## 2026-12-17 (scheduled run): a paged board checks its request budget before the first page
 
 Why: next step 3 of the 12-12 entry (code review). A board or journey wanting more than 100

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Search by arrival time: "Arrive by" on the page, `--arrive-by HH:MM` on the command line,
+  `arriveBy=1` in the API. It finds the journeys that leave last and are there in time, one for
+  each number of transfers, or all of them in a window (`--list`).
 - Both pages have an icon (`/favicon.svg`), a web app manifest (`/manifest.webmanifest`, so the
   planner can be installed as an app) and a theme colour for light and dark mode. `/favicon.ico`
   answers 204 instead of 404, so browsers that still ask for it log no error.

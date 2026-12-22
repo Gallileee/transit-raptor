@@ -132,6 +132,12 @@ describe("live delays in journeys", () => {
       expect(fake!.asked).toHaveLength(3);
     });
 
+    it("goes around cancelled rides when searching by arrival too", async () => {
+      const { answer } = await journeys(new Map([late("L3express", "A", null, true)]), undefined, { time: "08:30", arriveBy: true });
+      expect(answer.avoided.map((a) => `${a.line} ${a.departure}`)).toEqual(["300 08:05"]);
+      expect(answer.journeys.map((j) => [j.departure, j.arrival])).toEqual([["08:10", "08:25"]]);
+    });
+
     it("says nothing was avoided when nothing is cancelled, or there is no live data", async () => {
       const { answer, fake } = await journeys(new Map([late("L1a", "A", 60)]));
       expect([answer.avoided, fake!.asked.length]).toEqual([[], 1]);

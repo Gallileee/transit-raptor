@@ -50,8 +50,18 @@ for (const name of ["from", "to", "date", "time", "window"]) {
     setByHand.add(name);
   }
 }
+form.elements.arriveBy.value = params.get("arriveBy") === "1" ? "1" : "";
 $("list").checked = params.get("list") === "1";
 $("stepFree").checked = params.get("stepFree") === "1";
+
+/** The window is of departures after the time, or of arrivals before it. */
+function labelWindow() {
+  const arrive = form.elements.arriveBy.value === "1";
+  $("window-label").textContent = arrive ? "Arriving within" : "Leaving within";
+  $("window").options[0].textContent = arrive ? "as late as possible" : "as soon as possible";
+}
+labelWindow();
+for (const radio of form.elements.arriveBy) radio.addEventListener("change", labelWindow);
 
 $("swap").addEventListener("click", () => {
   [$("from").value, $("to").value] = [$("to").value, $("from").value];
@@ -98,6 +108,7 @@ async function search() {
     time: $("time").value,
     window: $("window").value,
   });
+  if (form.elements.arriveBy.value === "1") query.set("arriveBy", "1");
   if ($("list").checked) query.set("list", "1");
   if ($("stepFree").checked) query.set("stepFree", "1");
   history.replaceState(null, "", `?${query}`);
@@ -132,19 +143,20 @@ async function search() {
   showFeed(body.feed);
   showAvoided(body.avoided ?? []);
   const ms = Math.round(performance.now() - started);
+  const by = body.arriveBy ? `arriving by ${body.time}` : "";
   if (journeys.length === 0) {
     const outside = feed.firstDate && (body.date < feed.firstDate || body.date > feed.lastDate);
     setStatus(
       outside
         ? `No journeys on ${day(body.date)}: the timetable covers ${day(feed.firstDate)} to ${day(feed.lastDate)}.`
-        : `No${stepFree ? " step-free" : ""} journey from ${body.from} to ${body.to}.`,
+        : `No${stepFree ? " step-free" : ""} journey from ${body.from} to ${body.to}${by && ` ${by}`}.`,
     );
     return;
   }
   showNotice(body.date);
   const kind = stepFree ? " step-free" : "";
   const live = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" }[body.live] ?? "";
-  setStatus(`${body.from} → ${body.to}, ${body.date}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""} (${ms} ms)${live}`);
+  setStatus(`${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""} (${ms} ms)${live}`);
   results.replaceChildren(...journeys.map(journeyItem));
   select(0);
 }

@@ -15,7 +15,7 @@ import { main } from "../src/cli.js";
 import { clockChangeText } from "../src/format.js";
 import type { LiveDeparture, LiveQuery, Realtime } from "../src/realtime.js";
 import { Planner } from "../src/service.js";
-import { clockChangeBetween, clockFor, clockSeconds, formatClock, instantOf, parseDate, serviceDayLength } from "../src/time.js";
+import { clockChangeBetween, clockFor, clockSeconds, deadline, formatClock, formatDate, instantOf, parseClock, parseDate, serviceDayLength } from "../src/time.js";
 
 const PRAGUE = "Europe/Prague";
 const MINI = join(import.meta.dirname, "fixtures", "mini");
@@ -332,5 +332,18 @@ describe("the sentence about a clock change", () => {
     expect(clockChangeText({ before: "02:00", after: "03:00", minutes: 60 }, "departures")).toBe(
       "The clocks go forward from 02:00 to 03:00 during these departures, so times after the change are an hour later on the clock.",
     );
+  });
+});
+
+describe("deadline", () => {
+  it("puts the first three hours of a date on the service day before, on clock-change nights too", () => {
+    const at = (date: string, time: string) => {
+      const found = deadline(parseDate(date), parseClock(time), PRAGUE);
+      return `${formatDate(found.date)} ${clockFor(found.date, PRAGUE)(found.at)}`;
+    };
+    expect(at("2026-11-11", "00:20")).toBe("2026-11-10 00:20 (+1)");
+    expect(at("2026-11-11", "03:00")).toBe("2026-11-11 03:00");
+    expect(at("2026-10-25", "00:30")).toBe("2026-10-24 00:30 (+1)");
+    expect(at("2026-03-29", "01:30")).toBe("2026-03-28 01:30 (+1)");
   });
 });

@@ -45,13 +45,18 @@
             <datalist id="to-list"></datalist>
             <button type="button" id="swap" class="swap" aria-label="Swap from and to" title="Swap">⇅</button>
           </div>
+          <fieldset class="choice">
+            <legend class="visually-hidden">The time is when to</legend>
+            <label><input type="radio" name="arriveBy" value="" checked /><span>Leave at</span></label>
+            <label><input type="radio" name="arriveBy" value="1" /><span>Arrive by</span></label>
+          </fieldset>
           <div class="row">
             <label>Date <input type="date" id="date" name="date" required /></label>
             <label>Time <input type="time" id="time" name="time" required /></label>
           </div>
           <div class="row">
             <label
-              >Leaving within
+              ><span id="window-label">Leaving within</span>
               <select id="window" name="window">
                 <option value="0">as soon as possible</option>
                 <option value="30">30 min</option>
