@@ -84,6 +84,13 @@ describe("cli", () => {
     expect(out).toBe("No journey from Charlie to Echo arriving by 08:39 with at most 4 transfers.");
   });
 
+  it("--arrive-by shortly after midnight looks at the evening before", async () => {
+    const { code, out } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--date", "2026-11-11", "--arrive-by", "00:20");
+    expect(code).toBe(0);
+    expect(out).toMatch(/^Alpha -> Delta, Náměstí, 2026-11-10, arriving by 00:20 \(\+1\)\n/);
+    expect(out).toContain("08:10 -> 08:25");
+  });
+
   it("--arrive-by and --time don't go together", async () => {
     const { code, err } = await run("plan", "--gtfs", MINI, "--from", "Alpha", "--to", "Delta", "--arrive-by", "08:30", "--time", "08:00");
     expect(code).toBe(2);

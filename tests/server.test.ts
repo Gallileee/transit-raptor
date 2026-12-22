@@ -89,6 +89,18 @@ describe("GET /api/plan", () => {
     expect(departing.json.arriveBy).toBe(false);
   });
 
+  it("plans a deadline after midnight on the evening before", async () => {
+    // By 00:20 on Wednesday the night bus (00:30) is too late, the last bus of Tuesday morning isn't.
+    const early = (await get("/api/plan?from=alpha&to=delta&date=2026-11-11&time=00:20&arriveBy=1")).json;
+    expect(early).toMatchObject({ date: "2026-11-10", time: "00:20 (+1)" });
+    expect(early.journeys.at(-1)).toMatchObject({ departure: "08:10", arrival: "08:25" });
+    const night = (await get("/api/plan?from=alpha&to=delta&date=2026-11-11&time=02:59&arriveBy=1")).json;
+    expect(night.date).toBe("2026-11-10");
+    expect(night.journeys.at(-1)).toMatchObject({ departure: "23:55", arrival: "00:30 (+1)" });
+    const morning = (await get("/api/plan?from=alpha&to=delta&date=2026-11-11&time=03:00&arriveBy=1")).json;
+    expect(morning).toMatchObject({ date: "2026-11-11", time: "03:00" });
+  });
+
   it("wants a time with arriveBy=1: being there by now is no question", async () => {
     const { status, json } = await get("/api/plan?from=alpha&to=delta&date=2026-11-10&arriveBy=1");
     expect(status).toBe(400);

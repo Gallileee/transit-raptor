@@ -14,6 +14,7 @@ import {
   clockFor,
   clockSeconds,
   dateIn,
+  deadline,
   formatDate,
   instantOf,
   localZone,
@@ -233,6 +234,7 @@ export interface PlanRequest {
 export interface PlanResponse {
   from: string;
   to: string;
+  /** The service day the times are of: for a deadline shortly after midnight, the day before the one asked. */
   date: string;
   time: string;
   /** Whether `time` is when to be there (as asked) rather than when to leave. */
@@ -478,14 +480,14 @@ export class Planner {
    * feed's zone. "Now" is in the timetable's terms (seconds of today's service day, to the
    * minute), so on a daylight-saving day it differs from the clock before the change.
    */
-  private async when(date: string | undefined, time: string | undefined): Promise<{ date: ServiceDate; at: number; zone: string }> {
+  private async when(date: string | undefined, time: string | undefined, arriveBy = false): Promise<{ date: ServiceDate; at: number; zone: string }> {
     const asked = date ? parseDate(date) : undefined; // a bad date or time before the feed's errors
     const clock = time ? parseClock(time) : undefined;
     const zone = await this.zone();
     const today = this.today(zone);
     const day = asked ?? today;
     // A time asked for is read off the clock (on the nights it changes, not the timetable's hour).
-    if (clock !== undefined) return { date: day, at: clockSeconds(day, clock, zone), zone };
+    if (clock !== undefined) return { ...(arriveBy ? deadline(day, clock, zone) : { date: day, at: clockSeconds(day, clock, zone) }), zone };
     const now = serviceSeconds(this.now(), today, zone);
     return { date: day, at: now - (now % 60), zone };
   }
@@ -636,7 +638,7 @@ export class Planner {
 
   async plan(request: PlanRequest): Promise<PlanResponse> {
     if (request.arriveBy && !request.time) throw new RequestError("time is required with arriveBy");
-    const { date, at, zone } = await this.when(request.date, request.time);
+    const { date, at, zone } = await this.when(request.date, request.time, request.arriveBy);
     const window = request.window ?? 60;
     if (!Number.isInteger(window) || window < 0 || window > 24 * 60) {
       throw new RequestError("window must be a whole number of minutes from 0 to 1440");

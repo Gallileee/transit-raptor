@@ -19,7 +19,7 @@ import { createAppServer } from "./server.js";
 import { GolemioRealtime } from "./realtime.js";
 import { Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
-import { clockChangeBetween, clockFor, clockSeconds, dateIn, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
+import { clockChangeBetween, clockFor, clockSeconds, dateIn, deadline, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
 import { buildTimetable } from "./timetable.js";
 
 const USAGE = `Usage:
@@ -145,7 +145,9 @@ async function run(argv: string[], io: Io): Promise<number> {
   const zone = compiled.timeZone ?? localZone();
   const now = io.now();
   const today = dateIn(now, zone);
-  const date = asked ?? today;
+  const by = values["arrive-by"];
+  const arrive = by === undefined ? undefined : deadline(asked ?? today, parseClock(by), zone);
+  const date = arrive?.date ?? asked ?? today;
   const feed = feedForDate(compiled, date);
   const index = new StopIndex(feed.stops);
 
@@ -159,8 +161,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   }
 
   if (!values.from || !values.to) throw new UsageError("--from and --to are required");
-  const deadline = values["arrive-by"];
-  if (deadline !== undefined && values.time !== undefined) throw new UsageError("--time and --arrive-by don't go together");
+  if (arrive && values.time !== undefined) throw new UsageError("--time and --arrive-by don't go together");
   const maxTransfers = Number(values["max-transfers"]);
   if (!Number.isInteger(maxTransfers) || maxTransfers < 0 || maxTransfers > 10) {
     throw new UsageError("--max-transfers must be a whole number from 0 to 10");
@@ -171,8 +172,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   }
   const nowSeconds = serviceSeconds(now, today, zone);
   // --time and --arrive-by are read off the clock, as the journeys are printed.
-  const time = deadline ?? (values.time || undefined);
-  const at = time !== undefined ? clockSeconds(date, parseClock(time), zone) : nowSeconds - (nowSeconds % 60);
+  const at = arrive ? arrive.at : values.time ? clockSeconds(date, parseClock(values.time), zone) : nowSeconds - (nowSeconds % 60);
   const from = resolve(index, values.from, "--from");
   const to = resolve(index, values.to, "--to");
 
@@ -180,7 +180,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   const loaded = performance.now();
   const query = { from: from.stops, to: to.stops, maxTransfers, window: window * 60 };
   const journeys: Journey[] =
-    deadline !== undefined
+    arrive
       ? arriveBy(timetable, { ...query, arriveBy: at }, values.list)
       : (values.list ? profile : plan)(timetable, { ...query, departAt: at });
   const searched = performance.now();
@@ -192,13 +192,13 @@ async function run(argv: string[], io: Io): Promise<number> {
   const note = coverageNote(compiled, date);
   if (note) io.err(note);
   const clock = clockFor(date, zone);
-  const by = deadline !== undefined ? `arriving by ${clock(at)}` : "";
+  const goal = arrive ? `arriving by ${clock(at)}` : "";
   if (journeys.length === 0) {
     const how = values["step-free"] ? " step-free" : "";
-    io.out(`No${how} journey from ${from.name} to ${to.name}${by && ` ${by}`} with at most ${maxTransfers} transfers.`);
+    io.out(`No${how} journey from ${from.name} to ${to.name}${goal && ` ${goal}`} with at most ${maxTransfers} transfers.`);
     return 1;
   }
-  io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${by && `, ${by}`}`);
+  io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${goal && `, ${goal}`}`);
   for (const journey of journeys) {
     const change = clockChangeBetween(date, journey.departure, journey.arrival, zone);
     io.out(`\n${formatJourney(feed, journey, timetable, clock, change)}`);

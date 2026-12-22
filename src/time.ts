@@ -258,6 +258,19 @@ export function clockSeconds(date: ServiceDate, seconds: number, zone: string): 
   return (instant - serviceDayStart(date, zone)) / 1000;
 }
 
+/** Until this hour a night's vehicles belong to the service day before (PID: all but 3 trips). */
+const NIGHT_UNTIL = 3 * 3600;
+
+/**
+ * When to be there by, as a service day and a time of it. Shortly after midnight that is the day
+ * before (00:20 is its 24:20): the evening's trips that end before midnight are only in its timetable.
+ */
+export function deadline(date: ServiceDate, clock: number, zone: string): { date: ServiceDate; at: number } {
+  if (clock >= NIGHT_UNTIL) return { date, at: clockSeconds(date, clock, zone) };
+  const before = addDays(date, -1);
+  return { date: before, at: clockSeconds(before, clock + DAY, zone) };
+}
+
 /**
  * A time of `date`'s service day as `zone`'s clock reads it, "2026-11-10T08:05:00": the form
  * Golemio's timeFrom takes. 24:20:00 is the next day's 00:20.
