@@ -232,6 +232,10 @@ select:focus-visible,
   color: var(--muted);
 }
 
+#status:focus {
+  outline: none; /* focused only by script, for what is read next */
+}
+
 #status.error {
   color: var(--error);
 }
@@ -288,6 +292,31 @@ select:focus-visible,
   margin: 0 0 6px;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* A journey that can't be caught any more: still readable, but not one to choose. */
+.journey.gone h2 > span:first-child {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.journey .left-note {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--error);
+}
+
+.left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 10px;
+}
+
+.left[hidden] {
+  display: none;
 }
 
 .legs {

@@ -741,10 +741,13 @@ class StopTimeBuilder {
   }
 }
 
+/** The id, in a day's timetable, of the day before's run of a trip: its own run may be there too. */
+export const prevId = (tripId: string) => `${tripId}@prev`;
+
 function shift(trip: Trip, offset: number): Trip {
   return {
     ...trip,
-    id: `${trip.id}@prev`,
+    id: prevId(trip.id),
     arrivals: trip.arrivals.map((t) => t + offset),
     departures: trip.departures.map((t) => t + offset),
   };

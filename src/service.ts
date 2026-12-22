@@ -4,7 +4,7 @@
  */
 import { arriveBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
-import { type Access, coveredDates, type Feed, feedForDate } from "./gtfs.js";
+import { type Access, coveredDates, type Feed, feedForDate, prevId } from "./gtfs.js";
 import { earliestTrip, type Journey, type Leg, plan, profile } from "./raptor.js";
 import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
@@ -23,7 +23,6 @@ import {
   parseDate,
   type ClockChange,
   type ServiceDate,
-  serviceDayLength,
   serviceSeconds,
   wallClock,
 } from "./time.js";
@@ -216,6 +215,15 @@ export interface FallbackJson {
   later: number | null;
 }
 
+/** A journey of an answer. */
+export interface PlannedJourneyJson extends JourneyJson {
+  /**
+   * It can't be caught any more: the minute it leaves in is over (with its first vehicle's live
+   * delay, if known), as of this answer. Without live data that is by the timetable.
+   */
+  left: boolean;
+}
+
 export interface PlanRequest {
   from: string;
   to: string;
@@ -240,7 +248,7 @@ export interface PlanResponse {
   /** Whether `time` is when to be there (as asked) rather than when to leave. */
   arriveBy: boolean;
   stepFree: boolean;
-  journeys: JourneyJson[];
+  journeys: PlannedJourneyJson[];
   /** Live delays on the rides of the next hour: as for departure boards. */
   live: "on" | "off" | "error" | "limited";
   /**
@@ -332,6 +340,8 @@ const LIVE_WITHIN = 5 * 60;
 const LATE_LOOKBACK = 15 * 60;
 /** Rides of a journey get live delays when they leave this soon (vehicles not yet out don't report). */
 const JOURNEY_HORIZON = 60 * 60;
+/** ...or were due this long ago: a late one can still be caught. (Golemio keeps 30 minutes.) */
+const JOURNEY_LOOKBACK = 30 * 60;
 /**
  * Searches again without the cancelled rides found, at most this many times: each new search
  * may board other trips, asked about in turn (their stops may not have been asked yet).
@@ -557,7 +567,7 @@ export class Planner {
       }
     }
     const { known, state } = live
-      ? await this.liveFor(this.realtime!, date, from, zone, window, limit, stop.stops.map((s) => feed.stops[s]!.id))
+      ? await this.liveFor(this.realtime!, loaded, from, zone, window, limit, stop.stops.map((s) => feed.stops[s]!.id))
       : { known: new Map<string, LiveDeparture>(), state: "off" as const };
     const departures = found
       .map(({ at, key, json }) => {
@@ -606,10 +616,10 @@ export class Planner {
   }
 
   /** Live delays for a board. Never throws for the source failing. */
-  private liveFor(realtime: Realtime, date: ServiceDate, from: number, zone: string, window: number, limit: number, stopIds: string[]) {
-    return this.ask(realtime, {
+  private liveFor(realtime: Realtime, loaded: Loaded, from: number, zone: string, window: number, limit: number, stopIds: string[]) {
+    return this.ask(realtime, loaded, from, {
       stopIds,
-      from: wallClock(date, from - (from % 60), zone),
+      from: wallClock(loaded.feed.date, from - (from % 60), zone),
       before: LATE_LOOKBACK / 60,
       minutes: window,
       // Golemio counts departures over all the platforms, and may order them a little
@@ -618,12 +628,12 @@ export class Planner {
     });
   }
 
-  /** Ask the live source; a failure gives no delays (logged at most once a minute), not an error. */
-  private async ask(realtime: Realtime, query: LiveQuery) {
+  /** Ask the live source, at `at` of `loaded`'s day; a failure gives no delays (logged at most once a minute), not an error. */
+  private async ask(realtime: Realtime, loaded: Loaded, at: number, query: LiveQuery) {
     const now = this.now();
     try {
       const known = await realtime.departures(query);
-      return { known, state: "on" as const };
+      return { known: ofItsDay(loaded, at, known), state: "on" as const };
     } catch (e) {
       if (!(e instanceof RealtimeError)) throw e;
       // Logged at most once a minute: a board refreshes every 30 s.
@@ -662,7 +672,7 @@ export class Planner {
     for (let round = 0; ; round++) {
       if (request.arriveBy) journeys = arriveBy(timetable, { ...query, arriveBy: at, skip }, request.list);
       else journeys = (request.list ? profile : plan)(timetable, { ...query, departAt: at, skip });
-      live = await this.liveForJourneys(date, zone, journeys, loaded.feed);
+      live = await this.liveForJourneys(loaded, zone, journeys);
       if (round >= REPLANS) break;
       // Skipped trips can't come back, so these are new.
       const cancelled = cancelledRides(loaded, journeys, live.known);
@@ -673,6 +683,7 @@ export class Planner {
       }
     }
     const { known, state } = live;
+    const now = serviceSeconds(this.now(), date, zone);
     return {
       from: from.name,
       to: to.name,
@@ -683,7 +694,8 @@ export class Planner {
       journeys: journeys.map((j) => {
         const json = journeyJson(loaded, j, timetable, known);
         const fallback = fallbackFor(loaded, j, json, timetable, known, { from: from.stops, to: to.stops, maxTransfers, skip });
-        return fallback ? { ...json, fallback } : json;
+        const left = hasLeft(j, now, first(j, loaded.feed, known));
+        return fallback ? { ...json, left, fallback } : { ...json, left };
       }),
       live: state,
       avoided,
@@ -692,28 +704,73 @@ export class Planner {
   }
 
   /**
-   * Live delays for the rides of these journeys that leave within the next hour: one question
-   * for all the stops where they get on.
+   * Live delays for the rides of these journeys that leave within the next hour, or were due
+   * lately: one question for all the stops where they get on. Shortly after midnight that can be
+   * a journey of the service day before (its 24:10), so `date` needn't be today.
    */
-  private async liveForJourneys(date: ServiceDate, zone: string, journeys: Journey[], feed: Feed) {
+  private async liveForJourneys(loaded: Loaded, zone: string, journeys: Journey[]) {
     const none = { known: new Map<string, LiveDeparture>(), state: "off" as const };
     if (!this.realtime) return none;
-    const nowSeconds = serviceSeconds(this.now(), date, zone);
-    if (nowSeconds < 0 || nowSeconds >= serviceDayLength(date, zone)) return none; // a journey on another day
+    const { feed } = loaded;
+    const nowSeconds = serviceSeconds(this.now(), feed.date, zone);
     const soon = journeys
       .flatMap((j) => j.legs)
-      .filter((l) => l.kind === "ride" && l.departure >= nowSeconds - LIVE_WITHIN && l.departure <= nowSeconds + JOURNEY_HORIZON);
+      .filter((l) => l.kind === "ride" && l.departure >= nowSeconds - JOURNEY_LOOKBACK && l.departure <= nowSeconds + JOURNEY_HORIZON);
     if (soon.length === 0) return none;
     const stopIds = [...new Set(soon.map((l) => feed.stops[l.from]!.id))];
-    const minute = nowSeconds - (nowSeconds % 60);
-    return this.ask(this.realtime, {
+    const minute = Math.floor(nowSeconds / 60) * 60; // below 0 for a journey of tomorrow
+    // Further back only when a ride was due then: what is looked back at takes room in the answer.
+    const oldest = Math.min(...soon.map((l) => l.departure));
+    return this.ask(this.realtime, loaded, nowSeconds, {
       stopIds,
-      from: wallClock(date, minute, zone),
-      before: LIVE_WITHIN / 60,
+      from: wallClock(feed.date, minute, zone),
+      before: Math.max(LIVE_WITHIN / 60, Math.ceil((minute - oldest) / 60)),
       minutes: JOURNEY_HORIZON / 60 + 1,
       limit: 1000,
     });
   }
+}
+
+/**
+ * Live data name a trip as the feed does, not which day's run it is. A day's timetable can have
+ * two: its own, and the day before's, still on its way after midnight (`prevId`). The one that
+ * leaves the stop nearest to `at` is meant; tonight's run isn't late because last night's was.
+ */
+function ofItsDay({ feed, tripById }: Loaded, at: number, known: ReadonlyMap<string, LiveDeparture>): Map<string, LiveDeparture> {
+  const result = new Map<string, LiveDeparture>();
+  for (const [key, live] of known) {
+    const [tripId, stopId] = [key.slice(0, key.lastIndexOf("|")), key.slice(key.lastIndexOf("|") + 1)];
+    const stop = feed.stopById.get(stopId);
+    const away = (id: string) => {
+      const trip = tripById.get(id);
+      const i = trip && stop !== undefined ? trip.stops.indexOf(stop) : -1;
+      return i < 0 ? Infinity : Math.abs(trip!.departures[i]! - at);
+    };
+    const id = away(prevId(tripId)) < away(tripId) ? prevId(tripId) : tripId;
+    result.set(liveKey(id, stopId), live);
+  }
+  return result;
+}
+
+/** What live data say about a journey's first vehicle where one gets on. */
+function first(journey: Journey, feed: Feed, known: ReadonlyMap<string, LiveDeparture>): LiveDeparture | undefined {
+  const ride = journey.legs.find((l) => l.kind === "ride");
+  return ride && known.get(liveKey(ride.tripId, feed.stops[ride.from]!.id));
+}
+
+/**
+ * Whether a journey can't be caught any more at `now` (seconds of its service day): the minute it
+ * leaves in is over, as on a departures board. A late first vehicle (`live`) leaves when it is
+ * expected, and one still at the stop hasn't left; a walk to it starts that much later too.
+ */
+export function hasLeft(journey: Journey, now: number, live?: LiveDeparture): boolean {
+  const minute = Math.floor(now / 60) * 60;
+  const ride = journey.legs.find((l) => l.kind === "ride");
+  if (!ride) return journey.departure < minute;
+  const walk = ride.departure - journey.departure;
+  let leaves = ride.departure + (live?.delay ?? 0);
+  if (live?.atStop && !live.canceled) leaves = Math.max(leaves, minute);
+  return leaves - walk < minute;
 }
 
 function resolve(index: StopIndex, text: string, field: string): { name: string; stops: number[] } {

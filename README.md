@@ -189,6 +189,7 @@ journey worth taking in the window instead of the best per number of transfers.
 `--arrive-by HH:MM` instead of `--time` finds the journeys that leave last and are there by
 then; `--window` is then how long before it they may arrive. A deadline before 03:00 belongs to
 the evening before: the answer is dated that day, and its times after midnight are marked "(+1)".
+Journeys that have already left by the timetable are marked.
 `--step-free` keeps to step-free vehicles, stops and changes. The first run on a feed writes
 a binary cache into `DIR/.transit-raptor-cache/` (about 80 MB for Prague; `--cache DIR` puts it
 elsewhere, `--no-cache` reads the CSV files and writes nothing); later runs start in well under a
@@ -227,7 +228,8 @@ keeps the two most recently used dates in memory, and serves:
   search on a date it doesn't cover says so instead of just "no journey"; and when it does find
   journeys there (PID's trains are published for the whole year, everything else two weeks
   ahead), a notice says only some lines are included, so a better journey may be missing.
-  `plan` prints the same note on stderr.
+  `plan` prints the same note on stderr. A journey that has already left says so, and the first
+  one that can still be caught is selected; when all have left, a button searches again from now.
 - `GET /api/plan?from=&to=[&date=YYYY-MM-DD][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1]`:
   the journeys as JSON, with names, times, line colours, the line to draw (`path`: along the
   street from `shapes.txt` when `shape` is true, otherwise straight between the stops passed)
@@ -235,6 +237,8 @@ keeps the two most recently used dates in memory, and serves:
   or `unknown`. The step-free timetable of a date is built on its first use (~0.4 s) and kept.
   With `arriveBy=1`, `time` (then required) is when to be there; the answer repeats `arriveBy`,
   and its `date` is the day before the one asked for a `time` before 03:00.
+  Each journey's `left` is true when it can't be caught any more: the minute it leaves in is over,
+  with the live delay of its first vehicle where that is known.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
@@ -285,7 +289,7 @@ them is refused (another board may use the room in between). The key is sent onl
 `X-Access-Token` header to Golemio: never to the page, into a URL or the log. Keep it out of
 the repository, e.g. in a gitignored `.env` file.
 
-Journeys get them too: every ride leaving within the next hour shows its delay where one gets
+Journeys get them too: every ride leaving within the next hour, or due in the last 30 minutes, shows its delay where one gets
 on ("+3 min" under its time; one question to Golemio for all those stops, asked in pages of
 100, the most Golemio answers at once, up to 5), a cancelled ride says
 so, and a change is marked as at risk when the vehicle before, taken to stay as late as it is
@@ -422,12 +426,13 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   allows 8 min for the change where IDOS allows about 3. The 8 min hold up (see PROGRESS.md,
   14 Nov): the two lifts alone take 200 s in the feed, and the street between them is 201 m on
   OpenStreetMap's footpaths (208 m here).
-- A search by arrival doesn't say when its journeys have already left: "arrive by" a time soon
-  from now can list some that have.
+- "Already left" is as of the search: the page doesn't count on while it is open. Without live
+  data (and on the command line, whose `plan` never asks for them) it goes by the timetable, so a
+  late vehicle may still be there; with them, one more than 30 minutes late counts as gone.
 - Footpaths aren't chained (one walk between two vehicles), as in the paper.
 - Journeys are planned on the timetable; live delays (with a key) are shown on them and can
   flag a change at risk, but don't change which journeys are found. A delay is taken to last to
-  where one gets off. Journeys of the day before, after midnight, get no live data.
+  where one gets off.
 - No fares.
 - The two nights the clocks change. GTFS measures times from "noon minus 12 h", which on those
   days is 23:00 (March) or 01:00 (October) by the clock. Every time shown (pages, API, CLI) is

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Journeys that have already left say so, on the page, in the API (`left`) and on the command line:
+  "arrive by" a time soon from now could list some without a word. A first vehicle that is late
+  by live data hasn't left yet. The page selects the first journey that can still be caught, and
+  offers to leave now when none can.
+- Live delays also cover rides due in the last 30 minutes, and journeys of the evening before
+  when searching just after midnight. A trip that runs every night no longer shares one delay
+  between last night's run and tonight's, and last night's gets it at all when searching or opening
+  a board on the new date.
+
 ## 0.10.0 (2026-12-22)
 
 Search by when you have to be there, not only by when you leave.

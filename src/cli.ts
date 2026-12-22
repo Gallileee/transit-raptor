@@ -17,7 +17,7 @@ import { FeedError, feedForDate } from "./gtfs.js";
 import { type Journey, plan, profile } from "./raptor.js";
 import { createAppServer } from "./server.js";
 import { GolemioRealtime } from "./realtime.js";
-import { Planner, RequestError } from "./service.js";
+import { hasLeft, Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import { clockChangeBetween, clockFor, clockSeconds, dateIn, deadline, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
 import { buildTimetable } from "./timetable.js";
@@ -37,6 +37,7 @@ plan shows the fastest journey for each number of transfers, leaving as late as 
 --window minutes of --time (default 60). --list shows every journey worth taking in the window.
 --arrive-by finds the journeys that leave last and are there by that time; --window is then how
 long before it they may arrive.
+Journeys that have already left by the timetable are marked.
 --step-free keeps to vehicles, stops and changes usable with a wheelchair (no stairs or
 escalators); stops and vehicles the feed says nothing about are allowed.
 departures lists the next departures from every platform of a stop, from the timetable:
@@ -199,9 +200,16 @@ async function run(argv: string[], io: Io): Promise<number> {
     return 1;
   }
   io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${goal && `, ${goal}`}`);
-  for (const journey of journeys) {
+  // This command asks for no live data, so a late vehicle may still be there.
+  const left = journeys.map((j) => hasLeft(j, serviceSeconds(now, date, zone)));
+  const allLeft = left.every(Boolean);
+  journeys.forEach((journey, i) => {
     const change = clockChangeBetween(date, journey.departure, journey.arrival, zone);
-    io.out(`\n${formatJourney(feed, journey, timetable, clock, change)}`);
+    io.out(`\n${formatJourney(feed, journey, timetable, clock, change, left[i] && !allLeft)}`);
+  });
+  if (allLeft) {
+    const what = journeys.length === 1 ? "This journey has" : "All of these have";
+    io.out(`\n${what} already left by the timetable. Without --date, --time and --arrive-by the search starts now.`);
   }
   return 0;
 }

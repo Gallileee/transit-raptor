@@ -20,8 +20,9 @@ let journeys = [];
 let stepFree = false;
 /** The date of the journeys shown (YYYY-MM-DD), for links to the departures board. */
 let searchDate;
-/** Where the journeys shown go (the API's name), for searching on from a missed change. */
+/** Where the journeys shown go and start (the API's names), for searching on from a missed change or again. */
 let destination;
+let origin;
 /** The timetable in use: { firstDate, lastDate, loadedAt, timeZone } from the API. */
 let feed;
 
@@ -119,6 +120,7 @@ async function search() {
   setStatus("Searching…");
   $("notice").hidden = true;
   $("avoided").hidden = true;
+  $("left").hidden = true;
   suggestionsBox.hidden = true;
   results.replaceChildren();
   drawn.clearLayers();
@@ -140,6 +142,7 @@ async function search() {
   stepFree = body.stepFree;
   searchDate = body.date;
   destination = body.to;
+  origin = body.from;
   showFeed(body.feed);
   showAvoided(body.avoided ?? []);
   const ms = Math.round(performance.now() - started);
@@ -157,9 +160,28 @@ async function search() {
   const kind = stepFree ? " step-free" : "";
   const live = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" }[body.live] ?? "";
   setStatus(`${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""} (${ms} ms)${live}`);
+  showLeft();
   results.replaceChildren(...journeys.map(journeyItem));
-  select(0);
+  select(Math.max(0, journeys.findIndex((j) => !j.left)));
 }
+
+/** When every journey shown has left, says it once (some: on each, see journeyItem). */
+function showLeft() {
+  const all = journeys.every((j) => j.left);
+  $("left").hidden = !all;
+  $("left").firstElementChild.textContent = journeys.length === 1 ? "This journey has already left." : "All of these have already left.";
+}
+
+/** The same trip, leaving at this moment, whatever was asked before. */
+$("leave-now").addEventListener("click", () => {
+  [$("from").value, $("to").value] = [origin, destination];
+  form.elements.arriveBy[0].checked = true; // "Leave at": .value = "" does nothing in Chromium
+  labelWindow();
+  setByHand.clear();
+  defaultWhen(feed?.timeZone);
+  search();
+  $("status").focus(); // the button is gone
+});
 
 /** Rides live data said are cancelled, which the journeys shown were planned around. */
 function showAvoided(avoided) {
@@ -292,6 +314,10 @@ function journeyItem(journey, index) {
   const changes = journey.transfers === 0 ? "direct" : `${journey.transfers} change${journey.transfers > 1 ? "s" : ""}`;
   title.append(el("span", "meta", `${journey.minutes} min · ${changes}`));
   item.append(title);
+  if (journey.left && !journeys.every((j) => j.left)) {
+    item.classList.add("gone");
+    item.append(el("p", "left-note", "Already left"));
+  }
   if (journey.clockChange) item.append(el("p", "clock-note", clockChangeText(journey.clockChange, "journey")));
 
   const legs = el("ol", "legs");
