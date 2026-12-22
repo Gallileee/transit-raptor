@@ -1,5 +1,6 @@
 /**
- * transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD] [--time HH:MM]
+ * transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD]
+ *                      [--time HH:MM | --arrive-by HH:MM]
  *                      [--max-transfers N] [--window MIN] [--list] [--step-free]
  * transit-raptor stops --gtfs DIR --search TEXT
  * transit-raptor departures --gtfs DIR --stop NAME [--date] [--time] [--limit 20] [--window 120]
@@ -9,6 +10,7 @@
  * Exit codes: 0 = journeys (stops, departures) found, 1 = none, 2 = bad input or feed.
  */
 import { parseArgs } from "node:util";
+import { arriveBy } from "./arrive-by.js";
 import { clockChangeText, coverageNote, formatJourney } from "./format.js";
 import { defaultCacheDir, openFeed } from "./cache.js";
 import { FeedError, feedForDate } from "./gtfs.js";
@@ -21,7 +23,8 @@ import { clockChangeBetween, clockFor, clockSeconds, dateIn, formatDate, localZo
 import { buildTimetable } from "./timetable.js";
 
 const USAGE = `Usage:
-  transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD] [--time HH:MM]
+  transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD]
+                       [--time HH:MM | --arrive-by HH:MM]
                        [--max-transfers N] [--window MIN] [--list] [--step-free]
   transit-raptor stops --gtfs DIR --search TEXT
   transit-raptor departures --gtfs DIR --stop NAME [--date YYYY-MM-DD] [--time HH:MM]
@@ -32,6 +35,8 @@ DIR is an unzipped GTFS feed (e.g. data/pid after npm run fetch-pid).
 Date and time default to now (local time).
 plan shows the fastest journey for each number of transfers, leaving as late as possible within
 --window minutes of --time (default 60). --list shows every journey worth taking in the window.
+--arrive-by finds the journeys that leave last and are there by that time; --window is then how
+long before it they may arrive.
 --step-free keeps to vehicles, stops and changes usable with a wheelchair (no stairs or
 escalators); stops and vehicles the feed says nothing about are allowed.
 departures lists the next departures from every platform of a stop, from the timetable:
@@ -93,6 +98,7 @@ async function run(argv: string[], io: Io): Promise<number> {
         to: { type: "string" },
         date: { type: "string" },
         time: { type: "string" },
+        "arrive-by": { type: "string" },
         "max-transfers": { type: "string", default: "4" },
         window: { type: "string" },
         stop: { type: "string" },
@@ -153,6 +159,8 @@ async function run(argv: string[], io: Io): Promise<number> {
   }
 
   if (!values.from || !values.to) throw new UsageError("--from and --to are required");
+  const deadline = values["arrive-by"];
+  if (deadline !== undefined && values.time !== undefined) throw new UsageError("--time and --arrive-by don't go together");
   const maxTransfers = Number(values["max-transfers"]);
   if (!Number.isInteger(maxTransfers) || maxTransfers < 0 || maxTransfers > 10) {
     throw new UsageError("--max-transfers must be a whole number from 0 to 10");
@@ -162,15 +170,19 @@ async function run(argv: string[], io: Io): Promise<number> {
     throw new UsageError("--window must be a whole number of minutes from 0 to 1440");
   }
   const nowSeconds = serviceSeconds(now, today, zone);
-  // --time is read off the clock, as the journeys are printed.
-  const departAt = values.time ? clockSeconds(date, parseClock(values.time), zone) : nowSeconds - (nowSeconds % 60);
+  // --time and --arrive-by are read off the clock, as the journeys are printed.
+  const time = deadline ?? values.time;
+  const at = time ? clockSeconds(date, parseClock(time), zone) : nowSeconds - (nowSeconds % 60);
   const from = resolve(index, values.from, "--from");
   const to = resolve(index, values.to, "--to");
 
   const timetable = buildTimetable(feed, { stepFree: values["step-free"] });
   const loaded = performance.now();
-  const query = { from: from.stops, to: to.stops, departAt, maxTransfers, window: window * 60 };
-  const journeys: Journey[] = values.list ? profile(timetable, query) : plan(timetable, query);
+  const query = { from: from.stops, to: to.stops, maxTransfers, window: window * 60 };
+  const journeys: Journey[] =
+    deadline !== undefined
+      ? arriveBy(timetable, { ...query, arriveBy: at }, values.list)
+      : (values.list ? profile : plan)(timetable, { ...query, departAt: at });
   const searched = performance.now();
 
   io.err(
@@ -179,13 +191,14 @@ async function run(argv: string[], io: Io): Promise<number> {
   );
   const note = coverageNote(compiled, date);
   if (note) io.err(note);
+  const clock = clockFor(date, zone);
+  const by = deadline !== undefined ? `arriving by ${clock(at)}` : "";
   if (journeys.length === 0) {
     const how = values["step-free"] ? " step-free" : "";
-    io.out(`No${how} journey from ${from.name} to ${to.name} with at most ${maxTransfers} transfers.`);
+    io.out(`No${how} journey from ${from.name} to ${to.name}${by && ` ${by}`} with at most ${maxTransfers} transfers.`);
     return 1;
   }
-  io.out(`${from.name} -> ${to.name}, ${formatDate(date)}`);
-  const clock = clockFor(date, zone);
+  io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${by && `, ${by}`}`);
   for (const journey of journeys) {
     const change = clockChangeBetween(date, journey.departure, journey.arrival, zone);
     io.out(`\n${formatJourney(feed, journey, timetable, clock, change)}`);

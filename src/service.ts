@@ -2,6 +2,7 @@
  * Planning as a service: the timetable of a date is loaded once and reused, and journeys are
  * turned into plain JSON (names, times, colours, coordinates) for the web page.
  */
+import { arriveBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, coveredDates, type Feed, feedForDate } from "./gtfs.js";
 import { earliestTrip, type Journey, type Leg, plan, profile } from "./raptor.js";
@@ -219,6 +220,8 @@ export interface PlanRequest {
   to: string;
   date?: string | undefined;
   time?: string | undefined;
+  /** `time` is when to be there, not when to leave; the window is then of arrivals before it. */
+  arriveBy?: boolean | undefined;
   /** Minutes. */
   window?: number | undefined;
   maxTransfers?: number | undefined;
@@ -232,6 +235,8 @@ export interface PlanResponse {
   to: string;
   date: string;
   time: string;
+  /** Whether `time` is when to be there (as asked) rather than when to leave. */
+  arriveBy: boolean;
   stepFree: boolean;
   journeys: JourneyJson[];
   /** Live delays on the rides of the next hour: as for departure boards. */
@@ -630,7 +635,8 @@ export class Planner {
   }
 
   async plan(request: PlanRequest): Promise<PlanResponse> {
-    const { date, at: departAt, zone } = await this.when(request.date, request.time);
+    if (request.arriveBy && !request.time) throw new RequestError("time is required with arriveBy");
+    const { date, at, zone } = await this.when(request.date, request.time);
     const window = request.window ?? 60;
     if (!Number.isInteger(window) || window < 0 || window > 24 * 60) {
       throw new RequestError("window must be a whole number of minutes from 0 to 1440");
@@ -642,7 +648,7 @@ export class Planner {
     const loaded = await this.load(date);
     const from = resolve(loaded.index, request.from, "from");
     const to = resolve(loaded.index, request.to, "to");
-    const query = { from: from.stops, to: to.stops, departAt, maxTransfers, window: window * 60 };
+    const query = { from: from.stops, to: to.stops, maxTransfers, window: window * 60 };
     const stepFree = request.stepFree === true;
     const timetable = stepFree ? loaded.stepFreeTimetable() : loaded.timetable;
     // Planned on the timetable, then asked about live; rides found cancelled are planned around
@@ -652,8 +658,8 @@ export class Planner {
     let journeys: Journey[];
     let live: { known: ReadonlyMap<string, LiveDeparture>; state: PlanResponse["live"] };
     for (let round = 0; ; round++) {
-      const search = { ...query, skip };
-      journeys = request.list ? profile(timetable, search) : plan(timetable, search);
+      if (request.arriveBy) journeys = arriveBy(timetable, { ...query, arriveBy: at, skip }, request.list);
+      else journeys = (request.list ? profile : plan)(timetable, { ...query, departAt: at, skip });
       live = await this.liveForJourneys(date, zone, journeys, loaded.feed);
       if (round >= REPLANS) break;
       // Skipped trips can't come back, so these are new.
@@ -669,7 +675,8 @@ export class Planner {
       from: from.name,
       to: to.name,
       date: formatDate(date),
-      time: loaded.clock(departAt),
+      time: loaded.clock(at),
+      arriveBy: request.arriveBy === true,
       stepFree,
       journeys: journeys.map((j) => {
         const json = journeyJson(loaded, j, timetable, known);
