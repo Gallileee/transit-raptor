@@ -6,6 +6,7 @@
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
  *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /icon-192.png, /icon-512.png, /icon-maskable-512.png -> the manifest's icons, for installing
  *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
  * Only node:http, no framework: three routes don't need one. It listens on 127.0.0.1 unless told
@@ -29,6 +30,9 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },
   "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
+  "/icon-192.png": { file: "icon-192.png", type: "image/png" },
+  "/icon-512.png": { file: "icon-512.png", type: "image/png" },
+  "/icon-maskable-512.png": { file: "icon-maskable-512.png", type: "image/png" },
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json; charset=utf-8" },
 };
 

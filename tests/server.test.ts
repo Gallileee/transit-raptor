@@ -187,8 +187,23 @@ describe("the page and everything else", () => {
       start_url: "/",
       display: "standalone",
       theme_color: "#f6f7f9",
-      icons: [{ src: "/favicon.svg", sizes: "any", type: "image/svg+xml" }],
     });
+    // Chrome on Android asks for PNGs of 192 and 512 px to install a page, and cuts a maskable one
+    // to the launcher's shape.
+    const icons = (manifest.json as { icons: Record<string, string>[] }).icons;
+    expect(icons.map((i) => `${i.src} ${i.sizes} ${i.type} ${i.purpose}`)).toEqual([
+      "/favicon.svg any image/svg+xml any",
+      "/icon-192.png 192x192 image/png any",
+      "/icon-512.png 512x512 image/png any",
+      "/icon-maskable-512.png 512x512 image/png maskable",
+    ]);
+    for (const { src, sizes } of icons.slice(1)) {
+      const response = await fetch(new URL(src!, base));
+      expect([response.status, response.headers.get("content-type")]).toEqual([200, "image/png"]);
+      const png = Buffer.from(await response.arrayBuffer());
+      expect(png.subarray(1, 4).toString()).toBe("PNG");
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(sizes);
+    }
     // Both are allowed by the pages' policy.
     const csp = (await get("/")).headers.get("content-security-policy") ?? "";
     expect(csp.split("; ")).toEqual(expect.arrayContaining(["manifest-src 'self'", "img-src 'self' data: https://tile.openstreetmap.org"]));

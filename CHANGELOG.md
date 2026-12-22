@@ -8,6 +8,8 @@
 - Fewer missed journeys: a stop reached on foot before a vehicle got there was no longer one to
   walk on from off that vehicle. On PID 3 of 600 random searches change, one arriving 54 minutes
   earlier.
+- PNG icons (192 and 512 px, and a maskable one) in the web app manifest, so the planner installs
+  as an app on Android. `npm run icons` draws them from `web/favicon.svg`.
 - The server keeps three dates in memory instead of two, for searches that go on into the next one.
 - Journeys that have already left say so, on the page, in the API (`left`) and on the command line:
   "arrive by" a time soon from now could list some without a word. A first vehicle that is late

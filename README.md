@@ -166,7 +166,9 @@ The web page is plain HTML, CSS and JavaScript (`web/`, no build step) with
 [Leaflet](https://leafletjs.com/) 1.9.4 from cdnjs (pinned, with subresource integrity) and
 OpenStreetMap tiles. The server is `node:http` (`src/server.ts`): a handful of routes don't
 need a framework. Both pages share an SVG icon (`web/favicon.svg`) and a web app
-manifest (`web/manifest.webmanifest`).
+manifest (`web/manifest.webmanifest`) with PNG icons drawn from that SVG by `npm run icons`, so Chrome on
+Android can install the planner as an app. It has to be reached over HTTPS or as localhost for
+that (browsers' rule), and it needs the server: nothing works offline.
 
 ## Install and run
 
@@ -405,7 +407,8 @@ the change at risk (its tooltip, popup on a phone, drawn last), "Show stop on ma
 from Leaflet's proxy element, keyboard, phone scroll, reduced motion, a zoom animation in
 progress). `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
 instead", and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
-timetable's end, with a failed and an overtaken request.
+timetable's end, with a failed and an overtaken request. `e2e/install.e2e.ts`: the browser's own
+check that the pages can be installed, and that no launcher's shape cuts the maskable icon's drawing.
 It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any
 other outside request, console error or exception fails the test. CI runs it as its own job
