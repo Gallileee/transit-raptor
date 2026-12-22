@@ -4,6 +4,7 @@
  */
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { arriveBy } from "../src/arrive-by.js";
 import { activeServices, loadFeed } from "../src/gtfs.js";
 import { formatLeg } from "../src/format.js";
 import { plan, withoutDetours, type Journey } from "../src/raptor.js";
@@ -172,6 +173,31 @@ describe("plan", () => {
   it("returns nothing when nothing runs, or when start and end are the same", async () => {
     expect((await setup("2026-11-14")).query("Alpha", "Delta", "08:00")).toEqual([]);
     expect((await setup()).query("Alpha", "Alpha", "08:00")).toEqual([]);
+  });
+});
+
+describe("a stop reached on foot before a vehicle gets there", () => {
+  it("is still one to walk on from, off that vehicle", async () => {
+    const { feed } = await setup();
+    const [a, c, d, e, f, g] = ["A", "C", "D", "E", "F1", "F2"].map((id) => feed.stopById.get(id)!);
+    const trip = (id: string, from: number, to: number, departs: string, arrives: string) => ({
+      ...feed.trips.find((t) => t.id === "L10a")!, // two stops
+      id,
+      stops: Int32Array.of(from, to),
+      departures: Int32Array.of(parseClock(departs), parseClock(arrives)),
+      arrivals: Int32Array.of(parseClock(departs), parseClock(arrives)),
+    });
+    // At Echo at 08:07 on foot off the first vehicle, at 08:10 with a second one. Foxtrot North is
+    // a walk from Echo, and one walk may not follow another: only the second makes the 08:12.
+    const timetable = buildTimetable({
+      ...feed,
+      trips: [trip("T1", a!, c!, "08:00", "08:05"), trip("T2", a!, g!, "08:00", "08:02"), trip("T3", g!, e!, "08:04", "08:10"), trip("T4", f!, d!, "08:12", "08:20")],
+      transfers: [{ from: c!, to: e!, seconds: 120 }, { from: e!, to: f!, seconds: 60 }],
+    });
+    const query = { from: [a!], to: [d!], maxTransfers: 4 };
+    const [journey] = plan(timetable, { ...query, departAt: parseClock("08:00") });
+    expect(journey?.legs.map((l) => (l.kind === "ride" ? l.tripId : "walk"))).toEqual(["T2", "T3", "walk", "T4"]);
+    expect(arriveBy(timetable, { ...query, arriveBy: parseClock("08:20"), window: 0 })).toEqual([journey]);
   });
 });
 

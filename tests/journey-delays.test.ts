@@ -162,7 +162,7 @@ describe("live delays in journeys", () => {
     });
   });
 
-  it("only asks for rides leaving within the next hour, on the day of the journey", async () => {
+  it("only asks for rides leaving within the next hour, by the clock", async () => {
     // At 06:50 nothing of 08:00 leaves within the hour.
     const early = await journeys(new Map([late("L1a", "A", 150)]), new Date(2026, 10, 10, 6, 50));
     expect([early.answer.live, early.fake!.asked]).toEqual(["off", []]);
@@ -170,11 +170,11 @@ describe("live delays in journeys", () => {
     // The day before: off as well.
     const before = await journeys(new Map(), new Date(2026, 10, 9, 23, 0));
     expect([before.answer.live, before.fake!.asked]).toEqual(["off", []]);
-    // After midnight, a journey of the day before (night bus 905, Charlie 24:10) isn't asked
-    // about either: Golemio's day is the new one.
+    // After midnight, a journey of the day before is (night bus 905, Charlie 24:10): it leaves
+    // in five minutes, and Golemio is asked by the clock.
     const night = await journeys(new Map(), new Date(2026, 10, 11, 0, 5), { from: "charlie", time: "23:50" });
     expect(night.rides.flat().map((r) => [r.line, r.departure])).toEqual([["905", "00:10 (+1)"]]);
-    expect([night.answer.live, night.fake!.asked]).toEqual(["off", []]);
+    expect([night.answer.live, night.fake!.asked]).toEqual(["on", [expect.objectContaining({ stopIds: ["C"], from: "2026-11-11T00:05:00" })]]);
   });
 
   it("plans as before when the source fails or there is none", async () => {

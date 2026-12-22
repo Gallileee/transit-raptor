@@ -20,6 +20,7 @@
     "test": "vitest run",
     "test:e2e": "npm run build && playwright test",
     "plan": "node dist/bin.js plan",
+    "icons": "node scripts/make-icons.mjs",
     "fetch-pid": "node scripts/fetch-pid.mjs",
     "compare-journeys": "npm run build && node scripts/compare-journeys.mjs"
   },

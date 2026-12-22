@@ -185,9 +185,9 @@ const HOUR_MS = 3600 * 1000;
 export function clockFor(date: ServiceDate, zone: string): (seconds: number) => string {
   const start = serviceDayStart(date, zone);
   const offset = zoneOffset(start, zone);
-  // No clock change from a day before to two days after: plain arithmetic, as fast as
+  // No clock change from a day before to three days after (the next day's night buses): plain arithmetic, as fast as
   // formatClock (a journey list formats thousands of times).
-  if (zoneOffset(start - 24 * HOUR_MS, zone) === offset && zoneOffset(start + 48 * HOUR_MS, zone) === offset) {
+  if (zoneOffset(start - 24 * HOUR_MS, zone) === offset && zoneOffset(start + 72 * HOUR_MS, zone) === offset) {
     const shift = (start + offset * 1000 - Date.UTC(date.year, date.month - 1, date.day)) / 1000;
     return (seconds) => formatClock(seconds + shift);
   }

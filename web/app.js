@@ -20,8 +20,9 @@ let journeys = [];
 let stepFree = false;
 /** The date of the journeys shown (YYYY-MM-DD), for links to the departures board. */
 let searchDate;
-/** Where the journeys shown go (the API's name), for searching on from a missed change. */
+/** Where the journeys shown go and start (the API's names), for searching on from a missed change or again. */
 let destination;
+let origin;
 /** The timetable in use: { firstDate, lastDate, loadedAt, timeZone } from the API. */
 let feed;
 
@@ -100,7 +101,15 @@ form.addEventListener("submit", (event) => {
   search();
 });
 
-async function search() {
+/** The search shown (the API's parameters) and how far it was continued; undefined without an answer. */
+let shown;
+/** The time to be there by, as the answer gives it ("00:20 (+1)"), when searching by arrival. */
+let deadline;
+/** Counts the questions asked, so that an answer overtaken by a newer question is dropped. */
+let asked = 0;
+
+/** A new search from the form; `steps` (`earlier`, `later`) only when the page's URL has them. */
+async function search(steps = {}, chosen = "") {
   const query = new URLSearchParams({
     from: $("from").value,
     to: $("to").value,
@@ -111,55 +120,201 @@ async function search() {
   if (form.elements.arriveBy.value === "1") query.set("arriveBy", "1");
   if ($("list").checked) query.set("list", "1");
   if ($("stepFree").checked) query.set("stepFree", "1");
-  history.replaceState(null, "", `?${query}`);
+  history.replaceState(null, "", `?${withSteps(query, steps)}`);
   // The journeys shown are for this date and time: the feed's zone arriving later keeps them.
   setByHand.add("date");
   setByHand.add("time");
 
   setStatus("Searching…");
+  shown = undefined;
+  journeys = [];
   $("notice").hidden = true;
   $("avoided").hidden = true;
+  $("left").hidden = true;
+  $("more").hidden = true;
+  $("walk").hidden = true;
   suggestionsBox.hidden = true;
   results.replaceChildren();
   drawn.clearLayers();
+  const answer = await ask(withSteps(query, steps));
+  if (!answer) return;
+  shown = { query, ...steps };
+  show(answer);
+  // The first one to still be caught, of those searched for before those added around them.
+  if (journeys.length === 0) return;
+  // The one chosen before a reload, or by who sent the link.
+  const known = chosen ? journeys.findIndex((j) => nameOf(j) === chosen) : -1;
+  select(known >= 0 ? known : suggested());
+}
+
+/** The journey to select when nobody has chosen one. */
+function suggested() {
+  const best = [(j) => !j.added && !j.left, (j) => !j.left, (j) => !j.added].find((is) => journeys.some(is));
+  return best ? journeys.findIndex(best) : 0;
+}
+
+/** A journey in the page's URL: "12:19-13:05-191", its times and its lines. */
+function nameOf(journey) {
+  const lines = journey.legs.filter((l) => l.kind === "ride").map((l) => l.line);
+  return [journey.departure, journey.arrival, ...lines].join("-");
+}
+
+/** The page's URL: the search shown, how far it was continued and, if not the suggested one, the journey selected. */
+function showUrl(selected) {
+  if (!shown) return;
+  const url = withSteps(shown.query, shown);
+  if (selected !== suggested()) url.set("journey", nameOf(journeys[selected]));
+  history.replaceState(null, "", `?${url}`);
+}
+
+/** The search with `earlier` and `later`, as the API and the page's URL take them (0 left out). */
+function withSteps(query, { earlier = 0, later = 0 }) {
+  const all = new URLSearchParams(query);
+  if (Number(earlier) !== 0) all.set("earlier", earlier);
+  if (Number(later) !== 0) all.set("later", later);
+  return all;
+}
+
+/** Asks for journeys: { body, ms }, or undefined when that failed (it is said) or was overtaken. */
+async function ask(query) {
+  const mine = ++asked;
   const started = performance.now();
+  let response;
   let body;
   try {
-    const response = await fetch(`/api/plan?${query}`);
+    response = await fetch(`/api/plan?${query}`);
     body = await response.json();
-    if (!response.ok) {
-      setStatus(body.error ?? `Error ${response.status}`, true);
-      showSuggestions(body.suggestions ?? [], body.error ?? "");
-      return;
-    }
   } catch {
-    setStatus("The server can't be reached.", true);
-    return;
+    if (mine === asked) setStatus("The server can't be reached.", true);
+    return undefined;
   }
+  if (mine !== asked) return undefined;
+  if (!response.ok) {
+    setStatus(body.error ?? `Error ${response.status}`, true);
+    showSuggestions(body.suggestions ?? [], body.error ?? "");
+    return undefined;
+  }
+  return { body, ms: Math.round(performance.now() - started) };
+}
+
+/** Shows an answer: the list and what is said about it, but selects none of the journeys. */
+function show({ body, ms }, added = "") {
   journeys = body.journeys;
   stepFree = body.stepFree;
   searchDate = body.date;
   destination = body.to;
+  origin = body.from;
+  deadline = body.arriveBy ? body.time : undefined;
   showFeed(body.feed);
   showAvoided(body.avoided ?? []);
-  const ms = Math.round(performance.now() - started);
-  const by = body.arriveBy ? `arriving by ${body.time}` : "";
+  showMore(body.ends, body.walk);
+  results.replaceChildren(...journeys.map(journeyItem));
+  $("left").hidden = true;
+  $("walk").hidden = !body.walk || journeys.length === 0;
+  $("walk").textContent = body.walk ? `On foot it is about ${body.walk.minutes} min. Only journeys faster than that are listed.` : "";
+  const by = deadline ? `arriving by ${deadline}` : "";
   if (journeys.length === 0) {
     const outside = feed.firstDate && (body.date < feed.firstDate || body.date > feed.lastDate);
     setStatus(
       outside
         ? `No journeys on ${day(body.date)}: the timetable covers ${day(feed.firstDate)} to ${day(feed.lastDate)}.`
-        : `No${stepFree ? " step-free" : ""} journey from ${body.from} to ${body.to}${by && ` ${by}`}.`,
+        : `No${stepFree ? " step-free" : ""} journey from ${body.from} to ${body.to}${by && ` ${by}`}${body.walk ? ` is faster than walking, about ${body.walk.minutes} min` : ""}.`,
     );
     return;
   }
   showNotice(body.date);
+  showLeft();
   const kind = stepFree ? " step-free" : "";
   const live = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" }[body.live] ?? "";
-  setStatus(`${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""} (${ms} ms)${live}`);
-  results.replaceChildren(...journeys.map(journeyItem));
-  select(0);
+  const miss = journeys.filter((j) => j.missesDeadline).length;
+  const missing = miss > 0 ? `, ${miss} of them later than that` : "";
+  setStatus(`${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""}${missing}${added} (${ms} ms)${live}`);
 }
+
+// --- earlier and later ----------------------------------------------------------------------
+
+for (const side of ["earlier", "later"]) $(side).addEventListener("click", () => extend(side));
+
+/**
+ * More journeys before or after the ones shown. The search shown is asked again one step further,
+ * whatever the form says by now, so the URL gives the same list. The selected journey stays
+ * selected, the map stays where it is, and so does the focus, to press again.
+ */
+async function extend(side) {
+  if (!shown || $("more").ariaBusy === "true" || $(side).ariaDisabled === "true") return;
+  const steps = { earlier: shown.earlier, later: shown.later, [side]: Number(shown[side] ?? 0) + 1 };
+  $("more").ariaBusy = "true";
+  setStatus(`Looking for ${side} journeys…`);
+  suggestionsBox.hidden = true;
+  const answer = await ask(withSteps(shown.query, steps));
+  $("more").ariaBusy = null;
+  if (!answer) return; // the list stays as it was, and the status says why
+
+  const before = new Set(journeys.map(identity));
+  const selected = [...results.children].findIndex((item) => item.ariaSelected === "true");
+  const chosen = journeys[selected] && identity(journeys[selected]);
+  const open = new Set([...results.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+
+  shown = { ...shown, ...steps };
+  const fresh = answer.body.journeys.filter((j) => !before.has(identity(j)));
+  show(answer, before.size === 0 ? "" : fresh.length > 0 ? `, ${fresh.length} ${side} added` : `, nothing ${side} found`);
+  for (const details of results.querySelectorAll("details")) details.open = open.has(details.dataset.key);
+
+  if (journeys.length === 0) {
+    history.replaceState(null, "", `?${withSteps(shown.query, steps)}`);
+    return;
+  }
+  const still = journeys.findIndex((j) => identity(j) === chosen);
+  // Nothing was selected, or it is gone (cancelled since): the first one that can be caught.
+  if (still < 0) select(suggested());
+  else select(still, { fit: false });
+  const first = results.children[journeys.findIndex((j) => fresh.includes(j))];
+  // Later ones are right above the buttons; earlier ones may be far above them.
+  (side === "earlier" && first ? first : $("more")).scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+}
+
+/** The same journey in two answers: live delays may differ, its rides and times don't. */
+function identity(journey) {
+  return JSON.stringify(journey.legs.map((l) => [l.line ?? "walk", l.from.name, l.departure, l.to.name, l.arrival]));
+}
+
+/** The two buttons; one that can't add any more stays, for the focus, and says why it is off. */
+function showMore(ends, walk) {
+  $("more").hidden = false;
+  for (const side of ["earlier", "later"]) {
+    const end = ends?.[side];
+    $(side).ariaDisabled = end ? "true" : null;
+    $(`${side}-end`).hidden = !end;
+    $(`${side}-end`).textContent = end ? endText(side, end, walk) : "";
+  }
+}
+
+function endText(side, { reason, date }, walk) {
+  const onwards = `search from ${side === "later" ? "a later" : "an earlier"} time to go on.`;
+  if (reason === "steps") return `This is as far as the list goes: ${onwards}`;
+  if (reason === "time") return `Stopped here, as looking further took too long: ${onwards}`;
+  const none = `No ${side} journeys${walk ? " faster than walking" : ""}`;
+  if (reason === "timetable") return `${none}: the timetable ${side === "later" ? "ends" : "starts"} on ${day(date)}.`;
+  return `${none} ${side === "later" ? "up to the end of" : "from the start of"} ${day(date)}.`;
+}
+
+/** When every journey shown has left, says it once (some: on each, see journeyItem). */
+function showLeft() {
+  const all = journeys.every((j) => j.left);
+  $("left").hidden = !all;
+  $("left").firstElementChild.textContent = journeys.length === 1 ? "This journey has already left." : "All of these have already left.";
+}
+
+/** The same trip, leaving at this moment, whatever was asked before. */
+$("leave-now").addEventListener("click", () => {
+  [$("from").value, $("to").value] = [origin, destination];
+  form.elements.arriveBy[0].checked = true; // "Leave at": .value = "" does nothing in Chromium
+  labelWindow();
+  setByHand.clear();
+  defaultWhen(feed?.timeZone);
+  search();
+  $("status").focus(); // the button is gone
+});
 
 /** Rides live data said are cancelled, which the journeys shown were planned around. */
 function showAvoided(avoided) {
@@ -292,6 +447,11 @@ function journeyItem(journey, index) {
   const changes = journey.transfers === 0 ? "direct" : `${journey.transfers} change${journey.transfers > 1 ? "s" : ""}`;
   title.append(el("span", "meta", `${journey.minutes} min · ${changes}`));
   item.append(title);
+  if (journey.left && !journeys.every((j) => j.left)) {
+    item.classList.add("gone");
+    item.append(el("p", "left-note", "Already left"));
+  }
+  if (journey.missesDeadline) item.append(el("p", "late-note", `Arrives after ${deadline}`));
   if (journey.clockChange) item.append(el("p", "clock-note", clockChangeText(journey.clockChange, "journey")));
 
   const legs = el("ol", "legs");
@@ -332,7 +492,11 @@ function journeyItem(journey, index) {
       if (leg.canceled) row.append(riskLine(`${leg.mode} ${leg.line} at ${leg.departure} is canceled`, index, legIndex));
       else if (leg.changeAtRisk) row.append(riskLine(capitalized(riskWarning(journey.legs, legIndex)), index, legIndex));
       if (journey.fallback?.leg === legIndex) row.append(fallbackLine(journey.fallback, index));
-      if (leg.passed.length > 0) row.append(passedList(leg.passed));
+      if (leg.passed.length > 0) {
+        const details = passedList(leg.passed);
+        details.dataset.key = `${leg.line} ${leg.from.name} ${leg.departure}`;
+        row.append(details);
+      }
     }
     legs.append(row);
   }
@@ -504,6 +668,7 @@ function passedList(passed) {
  */
 function select(index, { fit = true } = {}) {
   [...results.children].forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
+  showUrl(index);
   draw(journeys[index], { fit });
 }
 
@@ -651,6 +816,7 @@ function drawFallback(fallback) {
 
 // A search in the URL without a date or time waits for the feed's zone to fill them in.
 if (params.get("from") && params.get("to")) {
-  if (params.get("date") && params.get("time")) search();
-  else feedAsked.then(search);
+  const steps = { earlier: params.get("earlier") ?? 0, later: params.get("later") ?? 0 };
+  if (params.get("date") && params.get("time")) search(steps, params.get("journey"));
+  else feedAsked.then(() => search(steps, params.get("journey")));
 }

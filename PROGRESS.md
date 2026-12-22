@@ -1,5 +1,43 @@
 # Progress log
 
+## 2026-12-22 (second run): already left, earlier and later, icons for installing
+
+Why: next steps 1, 2 and 4 of the entry below.
+
+Done:
+- Journeys that have already left are marked, not left out (why: the plan), on the page, in the API
+  (`left`) and on the command line; "Leave now instead" when all have. Live data are asked for rides
+  up to 30 minutes ago and after midnight, and last night's run of a trip is told from tonight's.
+- "Earlier" and "Later" (`earlier=N`, `later=N` in the API and the URL), around.ts.
+- raptor.ts: a stop reached on foot in an earlier round hid a vehicle that got there later, though
+  one may only walk on from the vehicle. Found because "Later" from Zdická to Kobylisy never ended:
+  a search and its mirror disagreed.
+- `npm run icons`, three PNGs, manifest.
+- Plan: docs/plans/2026-12-22-earlier-later.md.
+
+Verified: typecheck; 386 unit tests; build; 86 e2e (Edge). On the PID feed of 12-25 Dec:
+- Earlier and later, two steps each way, 195 random searches on 23 Dec (every journey or not, both
+  directions, step-free or not): all ended; for the 26 small enough to also search from every
+  departure, none of the journeys added was wrong and none was missing.
+- raptor.ts against main, 600 random searches: 597 the same, 3 better (one arrives 54 minutes
+  earlier), none worse; no slower in 300 searches each.
+- With a stand-in Golemio making everything 5 minutes late, a bus of 19:46 wasn't "already left" at
+  19:48. Page in Tokyo's and New York's time, at 1440 and 375 px, no console errors.
+- The browser's own installability check has no objection on localhost.
+
+After independent testing (same day): places within walking distance, a server blocked for 16 s by
+one request, the selected journey over a reload. See the plan, "Within walking distance" and
+"Bounded work". Random small networks, many of their stops within walking distance, now match a
+search written another way (tests/networks.test.ts), and so do 23 walkable pairs of the PID feed.
+
+Not verified: installing on a real Android phone (needs HTTPS or a forwarded port); Golemio itself.
+
+Next steps:
+1. Another feed with untimed stops, to try `interpolateTimes` on real gaps (download needs the
+   owner's approval).
+2. Mark journeys as left while the page stays open, not only when searching.
+3. `--earlier` and `--later` on the command line, if wanted.
+
 ## 2026-12-22 (scheduled run): arrive by
 
 Why: every search started from a departure time; "I have to be there by 09:00" is the other half

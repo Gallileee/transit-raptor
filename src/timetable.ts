@@ -243,3 +243,10 @@ function buildFootpaths(feed: Feed, walk: WalkOptions, station: StationOptions, 
       : [],
   );
 }
+
+/** The walk from one place to another, in seconds, if one can walk all the way (else Infinity). */
+export function directWalk(tt: Timetable, from: readonly number[], to: readonly number[]): number {
+  let best = Infinity;
+  for (const s of from) for (const path of tt.footpaths[s]!) if (to.includes(path.to)) best = Math.min(best, path.seconds);
+  return best;
+}

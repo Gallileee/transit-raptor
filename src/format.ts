@@ -64,18 +64,22 @@ export function clockChangeText(change: Pick<ClockChange, "before" | "after" | "
     : `${what} during these departures, so times after the change are ${amount} ${back ? "earlier" : "later"} on the clock.`;
 }
 
-/** `change`: the clock change during the journey (`clockChangeBetween`), said under its header. */
+/**
+ * `change`: the clock change during the journey (`clockChangeBetween`), said under its header.
+ * `left`: it has already left, said in the header.
+ */
 export function formatJourney(
   feed: Feed,
   journey: Journey,
   timetable?: Timetable,
   clock: Clock = formatClock,
   change?: ClockChange,
+  left = false,
 ): string {
   const header =
     `${clock(journey.departure)} -> ${clock(journey.arrival)}` +
     `  (${minutes(journey.departure, journey.arrival)}, ` +
-    `${journey.transfers === 0 ? "direct" : `${journey.transfers} transfer${journey.transfers > 1 ? "s" : ""}`})`;
+    `${journey.transfers === 0 ? "direct" : `${journey.transfers} transfer${journey.transfers > 1 ? "s" : ""}`})${left ? "  already left by the timetable" : ""}`;
   const note = change ? [`  ${clockChangeText(change, "journey")}`] : [];
   return [header, ...note, ...journey.legs.map((leg) => formatLeg(feed, leg, timetable, clock))].join("\n");
 }

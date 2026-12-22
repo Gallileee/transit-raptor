@@ -17,10 +17,10 @@ import { FeedError, feedForDate } from "./gtfs.js";
 import { type Journey, plan, profile } from "./raptor.js";
 import { createAppServer } from "./server.js";
 import { GolemioRealtime } from "./realtime.js";
-import { Planner, RequestError } from "./service.js";
+import { hasLeft, Planner, RequestError } from "./service.js";
 import { StopIndex, type StopMatch } from "./stops.js";
 import { clockChangeBetween, clockFor, clockSeconds, dateIn, deadline, formatDate, localZone, parseClock, parseDate, serviceSeconds, TimeError } from "./time.js";
-import { buildTimetable } from "./timetable.js";
+import { buildTimetable, directWalk } from "./timetable.js";
 
 const USAGE = `Usage:
   transit-raptor plan  --gtfs DIR --from NAME --to NAME [--date YYYY-MM-DD]
@@ -37,6 +37,7 @@ plan shows the fastest journey for each number of transfers, leaving as late as 
 --window minutes of --time (default 60). --list shows every journey worth taking in the window.
 --arrive-by finds the journeys that leave last and are there by that time; --window is then how
 long before it they may arrive.
+Journeys that have already left by the timetable are marked.
 --step-free keeps to vehicles, stops and changes usable with a wheelchair (no stairs or
 escalators); stops and vehicles the feed says nothing about are allowed.
 departures lists the next departures from every platform of a stop, from the timetable:
@@ -193,15 +194,29 @@ async function run(argv: string[], io: Io): Promise<number> {
   if (note) io.err(note);
   const clock = clockFor(date, zone);
   const goal = arrive ? `arriving by ${clock(at)}` : "";
+  const walk = directWalk(timetable, from.stops, to.stops);
+  const onFoot = Number.isFinite(walk) ? `about ${Math.ceil(walk / 60)} min` : "";
   if (journeys.length === 0) {
     const how = values["step-free"] ? " step-free" : "";
+    if (onFoot) {
+      io.out(`No${how} journey from ${from.name} to ${to.name}${goal && ` ${goal}`} is faster than walking, ${onFoot}.`);
+      return 1;
+    }
     io.out(`No${how} journey from ${from.name} to ${to.name}${goal && ` ${goal}`} with at most ${maxTransfers} transfers.`);
     return 1;
   }
   io.out(`${from.name} -> ${to.name}, ${formatDate(date)}${goal && `, ${goal}`}`);
-  for (const journey of journeys) {
+  if (onFoot) io.out(`On foot it is ${onFoot}; only journeys faster than that are listed.`);
+  // This command asks for no live data, so a late vehicle may still be there.
+  const left = journeys.map((j) => hasLeft(j, serviceSeconds(now, date, zone)));
+  const allLeft = left.every(Boolean);
+  journeys.forEach((journey, i) => {
     const change = clockChangeBetween(date, journey.departure, journey.arrival, zone);
-    io.out(`\n${formatJourney(feed, journey, timetable, clock, change)}`);
+    io.out(`\n${formatJourney(feed, journey, timetable, clock, change, left[i] && !allLeft)}`);
+  });
+  if (allLeft) {
+    const what = journeys.length === 1 ? "This journey has" : "All of these have";
+    io.out(`\n${what} already left by the timetable. Without --date, --time and --arrive-by the search starts now.`);
   }
   return 0;
 }
@@ -220,7 +235,7 @@ async function serve(
   if (!/^\d+$/.test(reloadText) || reload > 24 * 60) {
     throw new UsageError("--reload must be a whole number of minutes from 0 (never) to 1440");
   }
-  const planner = withRealtime(new Planner(gtfs, io.now, 2, io.err, cacheDir), io);
+  const planner = withRealtime(new Planner(gtfs, io.now, 3, io.err, cacheDir), io);
   const started = performance.now();
   await planner.load(planner.today(await planner.zone())); // fail early on a bad feed, and make the first request fast (shapes too)
   io.err(`Loaded today's timetable in ${Math.round(performance.now() - started)} ms`);
