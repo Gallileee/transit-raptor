@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-23)
+
+Look around the answer: earlier and later journeys, and a word about the ones that have left.
 
 - "Earlier" and "Later" under the journeys add the next three worth taking on either side, also
   around an empty answer and across midnight, and say when the timetable ends. In the API:
