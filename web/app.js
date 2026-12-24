@@ -2,6 +2,7 @@
 // Everything shown comes from the JSON API and is written with textContent, never as HTML.
 
 import { clockChangeText, clockIn, zoneOrDevice } from "./clock.js";
+import { forget, readTrips, remember, setPinned, writeTrips } from "./trips.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
@@ -94,6 +95,72 @@ function autocomplete(input, list) {
 autocomplete($("from"), $("from-list"));
 autocomplete($("to"), $("to-list"));
 
+// --- your trips -----------------------------------------------------------------------------
+
+const storage = () => localStorage; // reading it throws where the browser blocks it
+const tripName = (trip) => `${trip.from} → ${trip.to}`;
+
+/** Changes the stored list (as it is now: another tab may have changed it) and shows it. */
+function changeTrips(change) {
+  writeTrips(storage, change(readTrips(storage)));
+  showTrips();
+}
+
+function showTrips() {
+  const trips = readTrips(storage);
+  $("trips").hidden = trips.length === 0;
+  $("trips").querySelector("ul").replaceChildren(...trips.map(tripItem));
+}
+
+function tripItem(trip, index) {
+  const item = el("li");
+  const go = el("button", "trip", tripName(trip));
+  go.type = "button";
+  if (trip.stepFree) go.append(" ", el("span", "", "step-free"));
+  go.addEventListener("click", () => {
+    if (trip.stepFree) $("stepFree").checked = true; // never turned off here: someone may need it
+    feedAsked.then(() => leaveNow(trip.from, trip.to)); // now by the feed's clock
+  });
+  const full = `${tripName(trip)}${trip.stepFree ? ", step-free" : ""}`;
+  const pin = iconButton("pin", `Pin ${full}`, () => {
+    changeTrips((trips) => setPinned(trips, trip, !trip.pinned));
+    const moved = readTrips(storage).findIndex((t) => t.from === trip.from && t.to === trip.to && t.stepFree === trip.stepFree);
+    focusTrip(moved, ".pin");
+  });
+  pin.ariaPressed = String(trip.pinned);
+  const remove = iconButton("remove", `Remove ${full}`, () => {
+    changeTrips((trips) => forget(trips, trip));
+    focusTrip(index, ".remove");
+  });
+  item.append(go, pin, remove);
+  return item;
+}
+
+/** The buttons are new after a change: the focus goes on to the one in its place, or the last. */
+function focusTrip(index, button) {
+  const items = $("trips").querySelectorAll("li");
+  (items[Math.min(index, items.length - 1)]?.querySelector(button) ?? $("from")).focus();
+}
+
+function iconButton(icon, label, act) {
+  const button = el("button", `icon ${icon}`);
+  button.type = "button";
+  button.ariaLabel = label;
+  button.title = label;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#${icon}`);
+  svg.append(use);
+  button.append(svg);
+  button.addEventListener("click", act);
+  return button;
+}
+
+$("trips").open = !(params.get("from") && params.get("to"));
+showTrips();
+window.addEventListener("storage", showTrips);
+
 // --- searching ------------------------------------------------------------------------------
 
 form.addEventListener("submit", (event) => {
@@ -126,6 +193,7 @@ async function search(steps = {}, chosen = "") {
   setByHand.add("time");
 
   setStatus("Searching…");
+  $("trips").open = false; // the answer takes its place
   shown = undefined;
   journeys = [];
   $("notice").hidden = true;
@@ -140,6 +208,7 @@ async function search(steps = {}, chosen = "") {
   if (!answer) return;
   shown = { query, ...steps };
   show(answer);
+  changeTrips((trips) => remember(trips, { from: origin, to: destination, stepFree }));
   // The first one to still be caught, of those searched for before those added around them.
   if (journeys.length === 0) return;
   // The one chosen before a reload, or by who sent the link.
@@ -381,16 +450,17 @@ function update(next) {
   if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) draw(next[selected], { fit: false });
 }
 
-/** The same trip, leaving at this moment, whatever was asked before. */
-$("leave-now").addEventListener("click", () => {
-  [$("from").value, $("to").value] = [origin, destination];
+/** A trip, leaving at this moment, whatever was asked before. */
+function leaveNow(from, to) {
+  [$("from").value, $("to").value] = [from, to];
   form.elements.arriveBy[0].checked = true; // "Leave at": .value = "" does nothing in Chromium
   labelWindow();
   setByHand.clear();
   defaultWhen(feed?.timeZone);
   search();
   $("status").focus(); // the button is gone
-});
+}
+$("leave-now").addEventListener("click", () => leaveNow(origin, destination));
 
 /** Rides live data said are cancelled, which the journeys shown were planned around. */
 function showAvoided(avoided) {

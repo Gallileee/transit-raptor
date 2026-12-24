@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- "Your trips" on the page: the last five searched for and any pinned, one press from searching them
+  again, leaving now. They are kept in the browser only.
 - A date searched for the first time no longer keeps the server from answering others: its
   timetable is built in slices. Walking connections, the same every day, are kept for all dates
   of a feed, so on PID a new date takes 55-109 ms instead of 199-438 ms.

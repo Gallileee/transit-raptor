@@ -226,6 +226,8 @@ Exit codes: `0` journeys found, `1` no journey, `2` bad input or feed.
 
 !["Arrive by" 09:00 at the airport: a direct bus at 07:58, or leaving at 08:20 with one change, shown on the map](docs/arrive-by.jpg)
 
+![The start page with "Your trips": two pinned, two recent, one of them step-free](docs/your-trips.jpg)
+
 ```bash
 node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reload 5]
 ```
@@ -242,6 +244,9 @@ keeps the three most recently used dates in memory, and serves:
   ahead), a notice says only some lines are included, so a better journey may be missing.
   `plan` prints the same note on stderr. A journey that has already left says so, and the first
   one that can still be caught is selected; when all have left, a button searches again from now.
+  That goes on while the page is open: when a journey should have left, the page asks again.
+  "Your trips" keeps the last five trips searched for, and those pinned, in the browser
+  (`localStorage`, nothing on the server); a press searches one again, leaving now.
   "Earlier" and "Later" under the journeys add more on either side; the selected journey and the
   map stay, and the URL holds the steps, so a reload or a shared link shows the same list,
   with the same journey selected (`journey=`, when it isn't the one the page would select).
@@ -253,7 +258,8 @@ keeps the three most recently used dates in memory, and serves:
   With `arriveBy=1`, `time` (then required) is when to be there; the answer repeats `arriveBy`,
   and its `date` is the day before the one asked for a `time` before 03:00.
   Each journey's `left` is true when it can't be caught any more: the minute it leaves in is over,
-  with the live delay of its first vehicle where that is known.
+  with the live delay of its first vehicle where that is known. `leftAt` is the instant from which
+  that is so, by the server's clock, which `answeredAt` gives (both ISO 8601, UTC).
   `earlier=N` and `later=N` (0 to 10) add N steps of three journeys before and after the ones the
   search finds, up to the end of the service day before or after and never beyond the feed's
   dates. Times stay in terms of `date` ("23:55 (-1)"). An added journey has `added` ("earlier" or
@@ -413,8 +419,9 @@ the journey, a cancelled ride faded, "Show on map" zooming to the way on, the wa
 the change at risk (its tooltip, popup on a phone, drawn last), "Show stop on map" (zoom read
 from Leaflet's proxy element, keyboard, phone scroll, reduced motion, a zoom animation in
 progress). `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
-instead", and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
-timetable's end, with a failed and an overtaken request. `e2e/install.e2e.ts`: the browser's own
+instead", a journey that leaves (or turns out to be late) while the page is open, and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
+timetable's end, with a failed and an overtaken request. `e2e/trips.e2e.ts`: "Your trips", by
+keyboard too. `e2e/install.e2e.ts`: the browser's own
 check that the pages can be installed, and that no launcher's shape cuts the maskable icon's drawing.
 It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any

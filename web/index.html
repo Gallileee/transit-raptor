@@ -72,6 +72,16 @@
           <button type="submit" class="primary">Find journeys</button>
         </form>
 
+        <details id="trips" class="trips" hidden>
+          <summary>Your trips</summary>
+          <ul></ul>
+          <p>Kept in this browser only.</p>
+        </details>
+        <svg class="visually-hidden" aria-hidden="true">
+          <symbol id="pin" viewBox="0 0 24 24"><path d="M9 3h6l-1 7 4 4H6l4-4-1-7Zm3 11v7" /></symbol>
+          <symbol id="remove" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" /></symbol>
+        </svg>
+
         <p id="status" role="status" aria-live="polite" tabindex="-1"></p>
         <p id="notice" class="notice" hidden></p>
         <p id="avoided" class="avoided" hidden></p>

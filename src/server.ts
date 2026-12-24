@@ -5,7 +5,7 @@
  *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
- *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /, /app.js, /clock.js, /trips.js, /style.css, /departures, /departures.js -> the pages
  *   GET /icon-192.png, /icon-512.png, /icon-maskable-512.png -> the manifest's icons, for installing
  *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
@@ -26,6 +26,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/clock.js": { file: "clock.js", type: "text/javascript; charset=utf-8" },
+  "/trips.js": { file: "trips.js", type: "text/javascript; charset=utf-8" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },
