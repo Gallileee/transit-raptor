@@ -197,9 +197,16 @@ async function ask(query) {
   return { body, ms: Math.round(performance.now() - started) };
 }
 
+/** How far the server's clock is ahead of this device's (ms). */
+let serverAhead = 0;
+const setServerClock = ({ answeredAt }) => (serverAhead = Date.parse(answeredAt) - Date.now());
+const due = (journey) => !journey.left && Date.parse(journey.leftAt) <= Date.now() + serverAhead;
+
 /** Shows an answer: the list and what is said about it, but selects none of the journeys. */
 function show({ body, ms }, added = "") {
   journeys = body.journeys;
+  setServerClock(body);
+  watchLeft();
   stepFree = body.stepFree;
   searchDate = body.date;
   destination = body.to;
@@ -303,6 +310,75 @@ function showLeft() {
   const all = journeys.every((j) => j.left);
   $("left").hidden = !all;
   $("left").firstElementChild.textContent = journeys.length === 1 ? "This journey has already left." : "All of these have already left.";
+}
+
+// --- while the page stays open --------------------------------------------------------------
+
+let leftTimer;
+let askingAgain = false;
+
+/** Waits for the next of the journeys shown to leave. */
+function watchLeft() {
+  clearTimeout(leftTimer);
+  const times = journeys.filter((j) => !j.left).map((j) => Date.parse(j.leftAt));
+  if (times.length === 0) return;
+  const wait = Math.min(...times) - Date.now() - serverAhead;
+  // Not longer than an hour: a timer can't wait for a date weeks away, and clocks get set.
+  leftTimer = setTimeout(refreshLeft, Math.min(Math.max(wait, 1000), 3_600_000));
+}
+
+/**
+ * When a journey should have left, asks the server again: its vehicle may be late by now. The list
+ * stays as it is, only what changed about its journeys is shown. Without an answer they leave by
+ * what was known. A page in the background waits until it is looked at.
+ */
+async function refreshLeft() {
+  if (askingAgain || document.hidden) return;
+  if (!journeys.some(due)) return watchLeft();
+  const shownNow = journeys;
+  askingAgain = true;
+  let answer;
+  try {
+    const response = await fetch(`/api/plan?${withSteps(shown.query, shown)}`);
+    if (response.ok) answer = await response.json();
+  } catch {
+    // The server can't be reached: nobody asked for anything just now, so it isn't said.
+  }
+  askingAgain = false;
+  if (journeys === shownNow) {
+    if (answer) setServerClock(answer); // this device's may have been set since
+    const known = new Map(answer?.journeys.map((j) => [identity(j), j]));
+    update(journeys.map((j) => known.get(identity(j)) ?? (due(j) ? { ...j, left: true } : j)));
+  }
+  watchLeft();
+}
+
+document.addEventListener("visibilitychange", refreshLeft);
+
+/** Puts what is new about the journeys shown in their places; what is selected, open and focused stays so. */
+function update(next) {
+  const allLeft = (list) => list.every((j) => j.left);
+  const turned = allLeft(journeys) !== allLeft(next); // said once instead of on each, or back
+  const before = journeys;
+  journeys = next;
+  next.forEach((journey, i) => {
+    const old = results.children[i];
+    if (!turned && JSON.stringify(journey) === JSON.stringify(before[i])) return;
+    const item = journeyItem(journey, i);
+    item.ariaSelected = old.ariaSelected;
+    const open = new Set([...old.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+    for (const details of item.querySelectorAll("details")) details.open = open.has(details.dataset.key);
+    const focusable = (node) => [node, ...node.querySelectorAll("a, button, summary")];
+    const focused = focusable(old).indexOf(document.activeElement);
+    old.replaceWith(item);
+    if (focused >= 0) (focusable(item)[focused] ?? item).focus({ preventScroll: true });
+  });
+  showLeft();
+  const selected = [...results.children].findIndex((item) => item.ariaSelected === "true");
+  if (selected < 0) return;
+  showUrl(selected); // the suggested one may be another now
+  const drawnFrom = ({ legs, fallback }) => JSON.stringify([legs, fallback]);
+  if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) draw(next[selected], { fit: false });
 }
 
 /** The same trip, leaving at this moment, whatever was asked before. */

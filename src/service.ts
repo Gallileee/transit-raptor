@@ -245,6 +245,8 @@ export interface PlannedJourneyJson extends JourneyJson {
    * delay, if known), as of this answer. Without live data that is by the timetable.
    */
   left: boolean;
+  /** The instant from which it has left (ISO 8601, UTC), as far as known now: a page left open asks again then. */
+  leftAt: string;
   /** One of the journeys `earlier` or `later` added, or null for the ones the search itself found. */
   added: Side | null;
   /** It arrives after the time to be there by: only an added one can. */
@@ -306,6 +308,8 @@ export interface PlanResponse {
   ends: Record<Side, EndJson | null>;
   /** Live delays on the rides of the next hour: as for departure boards. */
   live: "on" | "off" | "error" | "limited";
+  /** This server's clock (ISO 8601, UTC): what `left` is as of, and what to compare `leftAt` with. */
+  answeredAt: string;
   /**
    * Rides live data said are cancelled, in the journeys first found: the journeys were planned
    * again without them (up to REPLANS times). Empty without live data.
@@ -905,14 +909,17 @@ export class Planner {
       }
       if (cancelled === 0) break;
     }
-    const now = serviceSeconds(this.now(), date, zone);
+    const answeredAt = this.now();
+    const now = serviceSeconds(answeredAt, date, zone);
     const walk = directWalk(asked.timetable, from.stops, to.stops);
     const journeys: PlannedJourneyJson[] = [];
     for (const f of found) {
       const { day, journey: j, added } = f;
+      const gone = leftFrom(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known));
       const json: PlannedJourneyJson = {
         ...journeyJson(day.loaded, j, day.timetable, day.known),
-        left: hasLeft(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known)),
+        left: now - day.offset >= gone,
+        leftAt: instantOf(day.date, gone, zone).toISOString(),
         added,
         missesDeadline: request.arriveBy === true && arrives(f) > at,
       };
@@ -931,6 +938,7 @@ export class Planner {
       journeys,
       ends,
       live: state,
+      answeredAt: answeredAt.toISOString(),
       avoided,
       feed: loaded.info,
     };
@@ -1074,19 +1082,25 @@ function firstVehicle(journey: Journey, feed: Feed, known: ReadonlyMap<string, L
   return ride && known.get(liveKey(ride.tripId, feed.stops[ride.from]!.id));
 }
 
-/**
- * Whether a journey can't be caught any more at `now` (seconds of its service day): the minute it
- * leaves in is over, as on a departures board. A late first vehicle (`live`) leaves when it is
- * expected, and one still at the stop hasn't left; a walk to it starts that much later too.
- */
+/** Whether a journey can't be caught any more at `now` (seconds of its service day): see leftFrom. */
 export function hasLeft(journey: Journey, now: number, live?: LiveDeparture): boolean {
+  return now >= leftFrom(journey, now, live);
+}
+
+/**
+ * From when (seconds of its service day) a journey can't be caught any more, as known at `now`: the
+ * minute it leaves in is over, as on a departures board. A late first vehicle (`live`) leaves when
+ * it is expected, and one still at the stop hasn't left; a walk to it starts that much later too.
+ */
+function leftFrom(journey: Journey, now: number, live?: LiveDeparture): number {
   const minute = Math.floor(now / 60) * 60;
+  const over = (leaves: number) => (Math.floor(leaves / 60) + 1) * 60;
   const ride = journey.legs.find((l) => l.kind === "ride");
-  if (!ride) return journey.departure < minute;
+  if (!ride) return over(journey.departure);
   const walk = ride.departure - journey.departure;
   let leaves = ride.departure + (live?.delay ?? 0);
   if (live?.atStop && !live.canceled) leaves = Math.max(leaves, minute);
-  return leaves - walk < minute;
+  return over(leaves - walk);
 }
 
 function resolve(index: StopIndex, text: string, field: string): { name: string; stops: number[] } {

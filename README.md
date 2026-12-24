@@ -463,7 +463,8 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
   the first. A journey that sets off before midnight is planned without the next date's own
   morning trips.
-- "Already left" is as of the search: the page doesn't count on while it is open. Without live
+- While the page is open, a journey is asked about again only when it should have left (and when
+  the page is next looked at, if it is in the background): delays in between aren't shown. Without live
   data (and on the command line, whose `plan` never asks for them) it goes by the timetable, so a
   late vehicle may still be there; with them, one more than 30 minutes late counts as gone.
 - Footpaths aren't chained (one walk between two vehicles). The paper assumes that a walk after a

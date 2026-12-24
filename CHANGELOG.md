@@ -5,6 +5,9 @@
 - A date searched for the first time no longer keeps the server from answering others: its
   timetable is built in slices. Walking connections, the same every day, are kept for all dates
   of a feed, so on PID a new date takes 55-109 ms instead of 199-438 ms.
+- Journeys leave while the page stays open: when one should have, the page asks the server again
+  and marks it "Already left", or shows how late its vehicle is. The API says from when each has left
+  (`leftAt`) by its own clock (`answeredAt`).
 
 ## 0.11.0 (2026-12-23)
 
