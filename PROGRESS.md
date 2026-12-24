@@ -16,7 +16,8 @@ Verified: typecheck; 395 unit tests; build; 94 e2e (Edge). On the PID feed of 12
 - Longest time the server was blocked: a new date 16-28 ms (was 199-438), the first step-free one
   28 ms (was 542), the first "arrive by" on a new date 34 ms (was 400).
 - Timetables and their mirrors on 12, 17, 20 and 25 Dec, step-free or not, are deeply equal to main's.
-- On the page left open, I. P. Pavlova to Lazarská, journeys were marked in the minute after they left.
+- On the page left open, I. P. Pavlova to Lazarská, the 02:18 journey was marked at 02:19:00, with one
+  request.
 - 375 and 1440 px, light and dark: no overflow, no console errors.
 
 Not verified: with Golemio itself (a late vehicle is tested with changed answers only).
