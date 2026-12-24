@@ -12,7 +12,7 @@ Done (plan: docs/plans/2026-12-24-open-page-slices-trips.md):
   service.ts runs them in slices, one date at a time, and keeps footpaths and stop names per feed.
 - web/trips.js: "Your trips" (recent and pinned) in localStorage.
 
-Verified: typecheck; 395 unit tests; build; 93 e2e (Edge). On the PID feed of 12-25 Dec:
+Verified: typecheck; 395 unit tests; build; 94 e2e (Edge). On the PID feed of 12-25 Dec:
 - Longest time the server was blocked: a new date 16-28 ms (was 199-438), the first step-free one
   28 ms (was 542), the first "arrive by" on a new date 34 ms (was 400).
 - Timetables and their mirrors on 12, 17, 20 and 25 Dec, step-free or not, are deeply equal to main's.

@@ -94,10 +94,11 @@ test("goes by what it knew when the server can't be reached, and offers to leave
     down = true;
     const response = await route.fetch();
     const body = await response.json();
-    body.answeredAt = new Date().toISOString();
+    const now = Date.now() - 3_600_000; // as above
+    body.answeredAt = new Date(now).toISOString();
     body.journeys.forEach((j: { left: boolean; leftAt: string }, i: number) => {
       j.left = false;
-      j.leftAt = new Date(Date.now() + 1500 + i * 2000).toISOString();
+      j.leftAt = new Date(now + 1500 + i * 2000).toISOString();
     });
     await route.fulfill({ response, json: body });
   });
@@ -106,4 +107,17 @@ test("goes by what it knew when the server can't be reached, and offers to leave
   await expect(page.getByText("All of these have already left.")).toBeVisible();
   await expect(options(page).getByText("Already left")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Leave now instead" })).toBeVisible();
+});
+
+test("asks once, not over and over, after the device's clock is put forward", async ({ page }) => {
+  const asked = await leavingSoon(page, 1500, (journeys) => (journeys[0]!.left = true));
+  await page.goto(search);
+  await expect(options(page)).toHaveCount(2);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 7_200_000;
+  });
+  await expect.poll(asked).toBe(2);
+  await page.waitForTimeout(1300);
+  expect(asked()).toBe(2);
 });
