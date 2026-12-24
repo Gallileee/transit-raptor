@@ -27,6 +27,7 @@
  */
 import { distanceMetres } from "./geo.js";
 import type { Feed, Pathway } from "./gtfs.js";
+import { finish, type InPieces } from "./pieces.js";
 import type { WalkOptions } from "./timetable.js";
 
 export interface StationOptions {
@@ -195,12 +196,16 @@ export interface StationTransfer {
  * platform to street stops near an entrance, and street stops to platforms. With `stepFree`,
  * only paths without stairs and escalators count, so some changes disappear and others get longer.
  */
-export function stationTransfers(
+export function stationTransfers(feed: Feed, walk: WalkOptions, options?: StationOptions, stepFree?: boolean): StationTransfer[] {
+  return finish(findingStationTransfers(feed, walk, options, stepFree));
+}
+
+export function* findingStationTransfers(
   feed: Feed,
   walk: WalkOptions,
   options: StationOptions = DEFAULT_STATION,
   stepFree = false,
-): StationTransfer[] {
+): InPieces<StationTransfer[]> {
   if (feed.pathways.length === 0) return [];
 
   // Boarding areas of each platform, entrances of each station.
@@ -222,7 +227,9 @@ export function stationTransfers(
     const metres = distanceMetres(a.lat, a.lon, b.lat, b.lon);
     return metres <= walk.maxMetres ? (metres * walk.detour) / walk.speed : undefined;
   };
+  yield;
   const { forward, backward } = buildGraphs(feed, options, stepFree, surface, entrances);
+  yield;
   // Without the street walks between entrances, what's left is the way inside, to tell which
   // changes go out to the street.
   const inside = buildGraphs(feed, options, stepFree, () => undefined, entrances).forward;
@@ -240,6 +247,7 @@ export function stationTransfers(
     const nearby = streetStops.filter((s) => exits.some((e) => surface(e, s.index) !== undefined));
 
     for (const from of platforms) {
+      yield;
       const starts = areas.get(from)!;
       const fromStarts = starts.map((a) => dijkstra(forward, a));
       const average = (cost: (dist: Map<number, number>) => number, dists = fromStarts): number =>
@@ -267,6 +275,7 @@ export function stationTransfers(
 
     // From the street onto a platform: the nearest entrance, then the nearest boarding area.
     for (const to of platforms) {
+      yield;
       const fromEntrance = new Map<number, number>();
       for (const area of areas.get(to)!) {
         for (const [node, seconds] of dijkstra(backward, area)) {

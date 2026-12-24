@@ -132,6 +132,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Feed | 1.69 M stop times, 82 k trips, 20 k stops |
 | Loading one day | 1.3 s (52 k trips kept), timetable 0.2 s: 6,576 patterns, 61,152 footpaths |
 | Binary cache | 79 MB; a server start 2.9 s -> 0.36 s (cache read 0.11 s), a CLI query 3.3 s -> 0.64 s; a second date 1.9 s -> 0.2 s |
+| A new date, server running | 55-109 ms, in slices: the server is never busy for more than 28 ms at a time (was 199-438 ms in one go); the first step-free one 424 ms, 28 ms at a time (was 542 ms); feed of 12-25 Dec |
 | Station graphs | 68 stations, 1,532 pathways, 2,922 changes, 0.1 s |
 | Shapes | 7,572 shapes, 3.28 M points, 1.1 s, 43 MB kept; 52,251 of 52,273 trips of a day fit their shape |
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
@@ -455,8 +456,9 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   OpenStreetMap's footpaths (208 m here).
 - "Every journey" lists what leaves in the window asked for. One of them can be beaten by a journey
   just outside it (09:27->09:49 by 09:36->09:49); when "Later" adds that one, both stay.
-- The first search on a date still builds its timetable in one go: up to a second (step-free,
-  Prague) in which nothing else is answered.
+- The first search on a date waits for its timetable (about 0.1 s for Prague, 0.4 s for the first
+  step-free one). It is built in slices, so other requests are answered meanwhile. Reading a new
+  download (`--reload`) is not: while its cache is written or read, requests wait.
 - "Earlier" and "Later" go no further than the service day before and after the one searched, and
   30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
   the first. A journey that sets off before midnight is planned without the next date's own

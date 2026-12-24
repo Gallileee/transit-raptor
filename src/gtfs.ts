@@ -17,6 +17,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readCsv } from "./csv.js";
 import { distanceMetres } from "./geo.js";
+import { finish, type InPieces } from "./pieces.js";
 import { addDays, dateKey, isTimeZone, localZone, parseDate, parseTime, serviceDayLength, type ServiceDate, weekday } from "./time.js";
 
 export class FeedError extends Error {}
@@ -537,14 +538,20 @@ export async function compileFeed(dir: string): Promise<CompiledFeed> {
  * zone: 23 or 25 hours when the clocks change that night). Trips of that day share the feed's
  * stop-time arrays (no copy); only the shifted ones get arrays of their own.
  */
-export function feedForDate(compiled: CompiledFeed, date: ServiceDate, zone = compiled.timeZone ?? localZone()): Feed {
+export function feedForDate(compiled: CompiledFeed, date: ServiceDate, zone?: string): Feed {
+  return finish(cuttingFeed(compiled, date, zone));
+}
+
+export function* cuttingFeed(compiled: CompiledFeed, date: ServiceDate, zone = compiled.timeZone ?? localZone()): InPieces<Feed> {
   const today = servicesOn(compiled.calendar, date);
   const before = addDays(date, -1);
   const yesterday = servicesOn(compiled.calendar, before);
   const dayBefore = -serviceDayLength(before, zone);
   const { columns } = compiled;
   const trips: Trip[] = [];
+  let looked = 0;
   for (const meta of compiled.trips) {
+    if (++looked % 2000 === 0) yield;
     const offsets: number[] = [];
     if (yesterday.has(meta.serviceId)) offsets.push(dayBefore);
     if (today.has(meta.serviceId)) offsets.push(0);

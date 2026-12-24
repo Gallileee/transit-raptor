@@ -10,7 +10,8 @@
  * moment: the mirror boards the last vehicle that still works at every change, the ordinary
  * search the first, which leaves the most time for the next change.
  */
-import { finish, type InPieces, type Journey, planning, profiling, type Query, Search } from "./raptor.js";
+import { finish, type InPieces } from "./pieces.js";
+import { type Journey, planning, profiling, type Query, Search } from "./raptor.js";
 import type { Footpath, Pattern, Timetable } from "./timetable.js";
 
 export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
@@ -32,7 +33,7 @@ export function arriveBy(tt: Timetable, query: ArriveQuery, list = false): Journ
 export function* arrivingBy(tt: Timetable, query: ArriveQuery, list = false): InPieces<Journey[]> {
   const { from, to, arriveBy: by, ...rest } = query;
   const back: Query = { ...rest, from: to, to: from, departAt: -by };
-  const found = yield* (list ? profiling : planning)(mirrored(tt), back);
+  const found = yield* (list ? profiling : planning)(yield* mirroring(tt), back);
   const journeys: Journey[] = [];
   for (const { arrival, transfers } of found) {
     const search = new Search(tt, { ...rest, from, to, departAt: -arrival, maxTransfers: transfers });
@@ -48,20 +49,30 @@ export function* arrivingBy(tt: Timetable, query: ArriveQuery, list = false): In
 const mirrors = new WeakMap<Timetable, Timetable>();
 
 /** The timetable run backwards: built on first use, kept as long as the timetable is. */
-export function mirrored(tt: Timetable): Timetable {
+export function* mirroring(tt: Timetable): InPieces<Timetable> {
   let mirror = mirrors.get(tt);
-  if (!mirror) mirrors.set(tt, (mirror = buildMirror(tt)));
+  if (!mirror) {
+    const built = yield* buildMirror(tt);
+    mirror = mirrors.get(tt) ?? built; // another search's, if it was quicker
+    mirrors.set(tt, mirror);
+  }
   return mirror;
 }
 
-function buildMirror(tt: Timetable): Timetable {
+function* buildMirror(tt: Timetable): InPieces<Timetable> {
   const footpaths: Footpath[][] = tt.footpaths.map(() => []);
-  tt.footpaths.forEach((paths, from) => {
+  for (const [from, paths] of tt.footpaths.entries()) {
+    if (from % 1000 === 0) yield;
     for (const path of paths) footpaths[path.to]!.push({ ...path, to: from });
-  });
+  }
+  const patterns: Pattern[] = [];
+  for (const p of tt.patterns) {
+    if (p.index % 500 === 0) yield;
+    patterns.push(mirrorPattern(p));
+  }
   return {
     ...tt,
-    patterns: tt.patterns.map(mirrorPattern),
+    patterns,
     stopPatterns: tt.stopPatterns.map((entries) =>
       entries.map(({ pattern, position }) => ({ pattern, position: tt.patterns[pattern]!.stops.length - 1 - position })),
     ),

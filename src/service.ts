@@ -5,8 +5,9 @@
 import { type Arrivals, earlierJourneys, laterJourneys } from "./around.js";
 import { arrivingBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
-import { type Access, coveredDates, type Feed, feedForDate, prevId } from "./gtfs.js";
-import { earliestTrip, type InPieces, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
+import { type Access, type CompiledFeed, coveredDates, cuttingFeed, type Feed, prevId } from "./gtfs.js";
+import type { InPieces } from "./pieces.js";
+import { earliestTrip, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
 import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
@@ -30,7 +31,7 @@ import {
   serviceSeconds,
   wallClock,
 } from "./time.js";
-import { buildTimetable, departure as departureAt, directWalk, type Timetable, viaStreet } from "./timetable.js";
+import { buildingTimetable, departure as departureAt, directWalk, findingFootpaths, type Footpath, type Timetable, viaStreet } from "./timetable.js";
 
 /** Something the caller got wrong (an unknown stop, a malformed time): HTTP 400, not 500. */
 export class RequestError extends Error {
@@ -45,8 +46,8 @@ export class RequestError extends Error {
 export interface Loaded {
   readonly feed: Feed;
   readonly timetable: Timetable;
-  /** Built on first use (about 0.3 s for Prague) and then kept with the date. */
-  readonly stepFreeTimetable: () => Timetable;
+  /** Built on first use and then kept with the date. */
+  readonly stepFreeTimetable: () => Promise<Timetable>;
   readonly index: StopIndex;
   readonly tripById: Map<string, Feed["trips"][number]>;
   /** Street geometry; shared by all dates (shapes don't change from day to day). */
@@ -82,6 +83,24 @@ export interface FeedInfo {
 /** The zone a feed's times are in: its own, else this machine's. */
 function zoneOf(opened: OpenedFeed): string {
   return opened.compiled.timeZone ?? localZone();
+}
+
+/**
+ * What every date of a feed has in common, made with the first date that needs it: more than half
+ * of the work of a date, for Prague.
+ */
+interface Shared {
+  index?: StopIndex;
+  footpaths?: Footpath[][];
+  stepFreeFootpaths?: Footpath[][];
+}
+
+const shared = new WeakMap<CompiledFeed, Shared>();
+
+function sharedOf(compiled: CompiledFeed): Shared {
+  let known = shared.get(compiled);
+  if (!known) shared.set(compiled, (known = {}));
+  return known;
 }
 
 /** One FeedInfo per opened feed, made when the first date is loaded from it. */
@@ -393,8 +412,8 @@ const MAX_BETWEEN = 30;
 const LOOK_FOR = 3_000;
 
 /**
- * Works through a search in slices, and lets the server answer other requests between them: a
- * list of a whole day from a hub takes seconds.
+ * Works through a search, or a date's timetable, in slices, and lets the server answer other
+ * requests between them: a list of a whole day from a hub takes seconds.
  */
 class Slices {
   private static readonly LENGTH = 15;
@@ -422,9 +441,9 @@ class Slices {
     }
   }
 
-  async finish<T>(search: InPieces<T>): Promise<T> {
+  async finish<T>(work: InPieces<T>): Promise<T> {
     for (;;) {
-      const { done, value } = search.next();
+      const { done, value } = work.next();
       if (done) return value;
       await this.pause();
     }
@@ -483,6 +502,8 @@ export class Planner {
   /** See LOOK_FOR; tests set less. */
   lookFor = LOOK_FOR;
   private liveErrorLogged = 0;
+  /** The last timetable asked to be built: see inTurn. */
+  private building: Promise<unknown> = Promise.resolve();
 
   constructor(
     readonly gtfsDir: string,
@@ -516,28 +537,51 @@ export class Planner {
       this.cache.set(key, cached);
       return cached;
     }
-    const loading = this.open().then((opened) => {
-      const { compiled, shapes } = opened;
-      const feed = feedForDate(compiled, date);
-      let stepFree: Timetable | undefined;
-      return {
-        feed,
-        timetable: buildTimetable(feed),
-        stepFreeTimetable: () => (stepFree ??= buildTimetable(feed, { stepFree: true })),
-        index: new StopIndex(feed.stops),
-        tripById: new Map(feed.trips.map((t) => [t.id, t])),
-        shapes,
-        info: feedInfo(opened, this.now()),
-        clock: clockFor(date, zoneOf(opened)),
-        clockChange: (from: number, to: number) => clockChangeBetween(date, from, to, zoneOf(opened)),
-      };
-    });
+    const loading = this.open().then((opened) => this.inTurn((slices) => this.build(opened, date, slices)));
     loading.catch(() => {
       if (this.cache.get(key) === loading) this.cache.delete(key); // don't cache a failure
     });
     this.cache.set(key, loading);
     while (this.cache.size > this.keep) this.cache.delete(this.cache.keys().next().value!);
     return loading;
+  }
+
+  /** One date's timetable, a slice at a time. */
+  private async build(opened: OpenedFeed, date: ServiceDate, slices: Slices): Promise<Loaded> {
+    const { compiled, shapes } = opened;
+    const common = sharedOf(compiled);
+    const feed = await slices.finish(cuttingFeed(compiled, date));
+    common.footpaths ??= await slices.finish(findingFootpaths(feed));
+    const timetable = await slices.finish(buildingTimetable(feed, { footpaths: common.footpaths }));
+    common.index ??= new StopIndex(feed.stops);
+    await slices.pause();
+    let stepFree: Promise<Timetable> | undefined;
+    const buildStepFree = async (own: Slices) => {
+      common.stepFreeFootpaths ??= await own.finish(findingFootpaths(feed, { stepFree: true }));
+      return own.finish(buildingTimetable(feed, { stepFree: true, footpaths: common.stepFreeFootpaths }));
+    };
+    return {
+      feed,
+      timetable,
+      stepFreeTimetable: () => (stepFree ??= this.inTurn(buildStepFree)),
+      index: common.index,
+      tripById: new Map(feed.trips.map((t) => [t.id, t])),
+      shapes,
+      info: feedInfo(opened, this.now()),
+      clock: clockFor(date, zoneOf(opened)),
+      clockChange: (from: number, to: number) => clockChangeBetween(date, from, to, zoneOf(opened)),
+    };
+  }
+
+  /**
+   * Builds one timetable at a time: requests for many dates at once would otherwise hold them all
+   * half-built in memory, each slowed down by the others.
+   */
+  private inTurn<T>(build: (slices: Slices) => Promise<T>): Promise<T> {
+    const turn = this.building.then(() => build(new Slices()));
+    const done = () => {}; // the one asking hears of a failure, not the next in turn
+    this.building = turn.then(done, done);
+    return turn;
   }
 
   /**
@@ -783,7 +827,7 @@ export class Planner {
     const query = { from: from.stops, to: to.stops, maxTransfers };
     const stepFree = request.stepFree === true;
     const timetableOf = (l: Loaded) => (stepFree ? l.stepFreeTimetable() : l.timetable);
-    const asked: Day = { date, loaded, timetable: timetableOf(loaded), offset: 0, skip: new Set(), known: new Map() };
+    const asked: Day = { date, loaded, timetable: await timetableOf(loaded), offset: 0, skip: new Set(), known: new Map() };
     const days = new Map<number, Day | undefined>([[0, asked]]);
     /** The day asked about (0), the one before (-1) or after (1); undefined outside the timetable. */
     const dayAt = async (n: number): Promise<Day | undefined> => {
@@ -792,6 +836,7 @@ export class Planner {
       let day: Day | undefined;
       if (covers(loaded.info, other)) {
         const l = await this.load(other);
+        const timetable = await timetableOf(l);
         const offset = (serviceDayStart(other, zone) - serviceDayStart(date, zone)) / 1000;
         const shown = {
           ...l,
@@ -799,7 +844,7 @@ export class Planner {
           clockChange: (a: number, b: number) => loaded.clockChange(a + offset, b + offset),
         };
         // A new feed swapped in just now numbers its stops anew: not to be mixed with this one.
-        if (l.info === loaded.info) day = { date: other, loaded: shown, timetable: timetableOf(l), offset, skip: new Set(), known: new Map() };
+        if (l.info === loaded.info) day = { date: other, loaded: shown, timetable, offset, skip: new Set(), known: new Map() };
       }
       days.set(n, day);
       return day;

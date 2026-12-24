@@ -24,6 +24,7 @@
  * and fewer transfers. For that to be right, a label is only compared with labels of its own
  * round (a later departure with more vehicles must not hide an earlier one with fewer).
  */
+import { finish, type InPieces } from "./pieces.js";
 import type { Timetable } from "./timetable.js";
 import { arrival, departure } from "./timetable.js";
 
@@ -444,20 +445,6 @@ function dominates(a: Journey, b: Journey): boolean {
  */
 export function profile(tt: Timetable, query: Query): Journey[] {
   return finish(profiling(tt, query));
-}
-
-/**
- * A search in pieces of a few milliseconds: it yields after each, and returns its answer. The
- * server answers other requests in between (service.ts), as a day from a hub takes seconds.
- */
-export type InPieces<T> = Generator<undefined, T>;
-
-/** The answer of a search in pieces, without a pause. */
-export function finish<T>(search: InPieces<T>): T {
-  for (;;) {
-    const { done, value } = search.next();
-    if (done) return value;
-  }
 }
 
 export function* profiling(tt: Timetable, query: Query): InPieces<Journey[]> {
