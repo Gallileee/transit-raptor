@@ -16,6 +16,7 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { BusyError } from "./admission.js";
 import { FeedError } from "./gtfs.js";
 import { type Planner, RequestError } from "./service.js";
 import { TimeError } from "./time.js";
@@ -50,7 +51,11 @@ const CSP = [
 
 export function createAppServer(planner: Planner, log: (line: string) => void = () => {}): Server {
   return createServer((req, res) => {
-    handle(planner, req, res).catch((e: unknown) => {
+    // A closed connection: nobody waits for the answer any more.
+    const gone = new AbortController();
+    res.once("close", () => gone.abort());
+    handle(planner, req, res, gone.signal).catch((e: unknown) => {
+      if (gone.signal.aborted) return;
       log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) json(res, 500, { error: "internal error" });
       else res.end();
@@ -58,7 +63,7 @@ export function createAppServer(planner: Planner, log: (line: string) => void = 
   });
 }
 
-async function handle(planner: Planner, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(planner: Planner, req: IncomingMessage, res: ServerResponse, signal: AbortSignal): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -104,7 +109,7 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           time: p.get("time") || undefined,
           limit: number(p.get("limit"), "limit"),
           window: number(p.get("window"), "window"),
-        }),
+        }, signal),
       );
       return;
     }
@@ -129,7 +134,7 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           stepFree: flag(p.get("stepFree")),
           earlier: number(p.get("earlier"), "earlier"),
           later: number(p.get("later"), "later"),
-        }),
+        }, signal),
       );
       return;
     }
@@ -140,6 +145,11 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
     }
     if (e instanceof TimeError) {
       json(res, 400, { error: e.message, suggestions: [] });
+      return;
+    }
+    if (e instanceof BusyError) {
+      res.setHeader("Retry-After", String(e.retryAfterSeconds));
+      json(res, 503, { error: e.message });
       return;
     }
     if (e instanceof FeedError) {

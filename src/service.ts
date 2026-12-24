@@ -3,6 +3,7 @@
  * turned into plain JSON (names, times, colours, coordinates) for the web page.
  */
 import { type Arrivals, earlierJourneys, laterJourneys } from "./around.js";
+import { Admission } from "./admission.js";
 import { arrivingBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, type CompiledFeed, coveredDates, cuttingFeed, type Feed, prevId } from "./gtfs.js";
@@ -414,6 +415,8 @@ const MAX_STEPS = 10;
 const MAX_BETWEEN = 30;
 /** At most this much work on each side (ms), then the answer says it stopped there. */
 const LOOK_FOR = 3_000;
+/** At most this many requests wait for a date to be free (see admission.ts), then they are refused. */
+const MAX_WAITING = 100;
 
 /**
  * Works through a search, or a date's timetable, in slices, and lets the server answer other
@@ -424,6 +427,9 @@ class Slices {
   private since = performance.now();
   private before = 0;
 
+  /** Once `signal` aborts (the one asking is gone) the work stops at its next pause. */
+  constructor(private readonly signal?: AbortSignal) {}
+
   /** Milliseconds worked so far, without the time others had in between. */
   get worked(): number {
     return this.before + performance.now() - this.since;
@@ -433,6 +439,7 @@ class Slices {
   async pause(): Promise<void> {
     if (performance.now() - this.since < Slices.LENGTH) return;
     await this.during(() => new Promise<void>((resolve) => setImmediate(resolve)));
+    this.signal?.throwIfAborted();
   }
 
   /** Waits for something that isn't this search's work. */
@@ -508,6 +515,7 @@ export class Planner {
   private liveErrorLogged = 0;
   /** The last timetable asked to be built: see inTurn. */
   private building: Promise<unknown> = Promise.resolve();
+  private readonly admission: Admission;
 
   constructor(
     readonly gtfsDir: string,
@@ -515,7 +523,10 @@ export class Planner {
     private readonly keep = 2,
     private readonly log: (line: string) => void = () => {},
     private readonly cacheDir: string | undefined = undefined,
-  ) {}
+  ) {
+    // One more than are kept, so that a date's last request doesn't hold up all the others.
+    this.admission = new Admission(keep + 1, MAX_WAITING, () => this.trim());
+  }
 
   /** The feed for all dates, read once; a failure isn't kept, so the next request retries. */
   private open(): Promise<OpenedFeed> {
@@ -546,8 +557,19 @@ export class Planner {
       if (this.cache.get(key) === loading) this.cache.delete(key); // don't cache a failure
     });
     this.cache.set(key, loading);
-    while (this.cache.size > this.keep) this.cache.delete(this.cache.keys().next().value!);
+    this.trim(key);
     return loading;
+  }
+
+  /**
+   * Lets go of the dates used longest ago, down to `keep`. Not of one in use (nor of `latest`): it
+   * would stay in memory anyway, and be built once more for the next request.
+   */
+  private trim(latest?: string): void {
+    for (const key of [...this.cache.keys()]) {
+      if (this.cache.size <= this.keep) return;
+      if (key !== latest && !this.admission.inUse(key)) this.cache.delete(key);
+    }
   }
 
   /** One date's timetable, a slice at a time. */
@@ -578,8 +600,8 @@ export class Planner {
   }
 
   /**
-   * Builds one timetable at a time: requests for many dates at once would otherwise hold them all
-   * half-built in memory, each slowed down by the others.
+   * Builds one timetable at a time: several at once would each be slowed down by the others.
+   * How many are asked for at once is up to `admission`.
    */
   private inTurn<T>(build: (slices: Slices) => Promise<T>): Promise<T> {
     const turn = this.building.then(() => build(new Slices()));
@@ -671,7 +693,9 @@ export class Planner {
 
   /** Stop names for an autocomplete box. */
   async stops(text: string, date?: string): Promise<string[]> {
-    const { index } = await this.load(date ? parseDate(date) : this.today(await this.zone()));
+    if (date) parseDate(date); // the names are the same every day; a bad date is still an error
+    const { compiled } = await this.open();
+    const index = (sharedOf(compiled).index ??= new StopIndex(compiled.stops));
     const match = index.find(text, 10);
     return match.kind === "found" ? [match.name] : match.kind === "ambiguous" ? match.names : match.suggestions;
   }
@@ -680,7 +704,7 @@ export class Planner {
    * The next departures from every platform of a stop, from the timetable: one line per trip
    * that lets passengers on there and goes on (a trip ending there is an arrival, not listed).
    */
-  async departures(request: DeparturesRequest): Promise<DeparturesResponse> {
+  async departures(request: DeparturesRequest, signal?: AbortSignal): Promise<DeparturesResponse> {
     const { date, at: from, zone } = await this.when(request.date, request.time);
     const limit = request.limit ?? 20;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RequestError("limit must be a whole number from 1 to 100");
@@ -688,6 +712,13 @@ export class Planner {
     if (!Number.isInteger(window) || window < 1 || window > 24 * 60) {
       throw new RequestError("window must be a whole number of minutes from 1 to 1440");
     }
+    return this.admission.using([formatDate(date)], signal, () => this.board(request, { date, from, zone, limit, window }));
+  }
+
+  private async board(
+    request: DeparturesRequest,
+    { date, from, zone, limit, window }: { date: ServiceDate; from: number; zone: string; limit: number; window: number },
+  ): Promise<DeparturesResponse> {
     const loaded = await this.load(date);
     const stop = resolve(loaded.index, request.stop, "stop");
     const { feed, timetable } = loaded;
@@ -808,7 +839,8 @@ export class Planner {
     }
   }
 
-  async plan(request: PlanRequest): Promise<PlanResponse> {
+  /** Journeys; `signal` aborts when nobody waits for them any more. */
+  async plan(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
     if (request.arriveBy && !request.time) throw new RequestError("time is required with arriveBy");
     const { date, at, zone } = await this.when(request.date, request.time, request.arriveBy);
     const window = request.window ?? 60;
@@ -825,6 +857,16 @@ export class Planner {
         throw new RequestError(`${side} must be a whole number from 0 to ${MAX_STEPS}`);
       }
     }
+    // Earlier and later ones may be on the day before or after.
+    const dates = [0, ...(steps.earlier + steps.later > 0 ? [-1, 1] : [])].map((n) => formatDate(addDays(date, n)));
+    return this.admission.using(dates, signal, () => this.journeys(request, { date, at, zone, window, maxTransfers, steps }, signal));
+  }
+
+  private async journeys(
+    request: PlanRequest,
+    { date, at, zone, window, maxTransfers, steps }: { date: ServiceDate; at: number; zone: string; window: number; maxTransfers: number; steps: Record<Side, number> },
+    signal: AbortSignal | undefined,
+  ): Promise<PlanResponse> {
     const loaded = await this.load(date);
     const from = resolve(loaded.index, request.from, "from");
     const to = resolve(loaded.index, request.to, "to");
@@ -856,7 +898,7 @@ export class Planner {
 
     // Planned on the timetable, then asked about live; rides found cancelled are planned around
     // (the trips skipped), and the new journeys asked about in turn.
-    const slices = new Slices();
+    const slices = new Slices(signal);
     const beyond = { dayAt: (n: number) => slices.during(() => dayAt(n)), query, short: !request.list, slices, lookFor: this.lookFor };
     const avoided: AvoidedJson[] = [];
     let found: Found[];
