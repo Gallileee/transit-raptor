@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-24)
+
+The page keeps up with the clock, and a busy server keeps answering.
 
 - "Your trips" on the page: the last five searched for and any pinned, one press from searching them
   again, leaving now. They are kept in the browser only.
