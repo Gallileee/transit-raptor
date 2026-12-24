@@ -121,3 +121,72 @@ test("asks once, not over and over, after the device's clock is put forward", as
   await page.waitForTimeout(1300);
   expect(asked()).toBe(2);
 });
+
+test("marks them though the device's clock is put back", async ({ page }) => {
+  await leavingSoon(page, 2000, (journeys) => (journeys[0]!.left = true));
+  await page.goto(search);
+  await expect(options(page)).toHaveCount(2);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() - 7_200_000;
+  });
+  await expect(options(page).nth(0).getByText("Already left")).toBeVisible();
+});
+
+/** The first search leaves soon; its refresh and every later question wait to be let go. */
+async function held(page: import("@playwright/test").Page) {
+  const release: (() => void)[] = [];
+  await page.route("**/api/plan?*", async (route) => {
+    const n = release.length;
+    if (n > 0) await new Promise<void>((resolve) => release.push(resolve));
+    else release.push(() => {});
+    const response = await route.fetch();
+    const body = await response.json();
+    const now = Date.now();
+    body.answeredAt = new Date(now).toISOString();
+    body.journeys.forEach((j: { left: boolean; leftAt: string }) => {
+      j.left = n === 1; // the refresh says they have
+      j.leftAt = new Date(now + (n === 1 ? 0 : 1500)).toISOString();
+    });
+    await route.fulfill({ response, json: body }).catch(() => {}); // the page may have given up on it
+  });
+  return release;
+}
+
+test("drops a refresh overtaken by a new search, and watches the new one's journeys", async ({ page }) => {
+  const asked = await held(page);
+  await page.goto(search);
+  await expect(options(page)).toHaveCount(2);
+  await expect.poll(() => asked.length).toBe(2); // the refresh
+  await page.getByRole("button", { name: "Find journeys" }).click();
+  await expect.poll(() => asked.length).toBe(3);
+  asked[1]!();
+  await page.waitForTimeout(400);
+  await expect(page.getByRole("status")).toHaveText("Searching…");
+  await expect(page.getByText("already left")).toBeHidden();
+  asked[2]!();
+  await expect(options(page)).toHaveCount(2);
+  await expect(options(page).getByText("Already left")).toHaveCount(0);
+  await expect.poll(() => asked.length).toBe(4); // the new journeys' own refresh
+});
+
+test("isn't kept from watching a new search by a refresh that never answers", async ({ page }) => {
+  const asked = await held(page);
+  await page.goto(search);
+  await expect.poll(() => asked.length).toBe(2);
+  await page.getByRole("button", { name: "Find journeys" }).click();
+  await expect.poll(() => asked.length).toBe(3);
+  asked[2]!();
+  await expect.poll(() => asked.length).toBe(4);
+});
+
+test("doesn't wait for ever for a refresh", async ({ page }) => {
+  await page.clock.install();
+  const asked = await held(page);
+  await page.goto(search);
+  await expect(options(page)).toHaveCount(2);
+  await page.clock.runFor(3000);
+  await expect.poll(() => asked.length).toBe(2);
+  await page.clock.runFor(16_000);
+  await expect(page.getByText("All of these have already left.")).toBeVisible(); // by what was known
+});

@@ -12,12 +12,14 @@ Done (plan: docs/plans/2026-12-24-open-page-slices-trips.md):
   service.ts runs them in slices, one date at a time, and keeps footpaths and stop names per feed.
 - web/trips.js: "Your trips" (recent and pinned) in localStorage.
 
-Verified: typecheck; 395 unit tests; build; 94 e2e (Edge). On the PID feed of 12-25 Dec:
-- Longest time the server was blocked: a new date 16-28 ms (was 199-438), the first step-free one
-  28 ms (was 542), the first "arrive by" on a new date 34 ms (was 400).
+Verified: typecheck; 401 unit tests; build; 98 e2e (Edge). On the PID feed of 12-25 Dec:
+- Longest time the server was blocked: a new date 16-33 ms (was 199-438), the first step-free one
+  28 ms (was 542), the first "arrive by" on a new date 34-50 ms (was 400).
 - Timetables and their mirrors on 12, 17, 20 and 25 Dec, step-free or not, are deeply equal to main's.
 - On the page left open, I. P. Pavlova to Lazarská, the 02:18 journey was marked at 02:19:00, with one
   request.
+- After independent testing: 150 step-free searches over 14 dates at once peak at 594 MB of heap (main
+  2,913 MB; out of memory before the limit on dates in use), 144 answered and 6 refused with 503.
 - 375 and 1440 px, light and dark: no overflow, no console errors.
 
 Not verified: with Golemio itself (a late vehicle is tested with changed answers only).

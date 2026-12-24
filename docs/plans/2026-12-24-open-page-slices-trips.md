@@ -13,7 +13,8 @@ come is worse than saying nothing. The API says when to ask (`leftAt`) by its ow
 
 - The list isn't searched anew: journeys are matched with the ones shown, and only what changed is
   redrawn. The selection, open lists of stops, focus and the map stay.
-- Without an answer, the journey is marked by what was known.
+- Without an answer within 15 s, the journey is marked by what was known. A new search drops the question.
+- Time is counted by the clock nobody can set, as the device's may be put back.
 - One request when a journey is due, none in the background: a hidden tab asks when looked at.
 
 ## 2. A new date in slices
@@ -25,7 +26,13 @@ stop names, which are the same every day.
 **Decision: generators run in slices of 15 ms, as searches already are**, and one copy of what the
 dates share. Not a worker thread: its result, some hundred thousand small objects, would have to be
 copied back (which blocks too) or the timetable rewritten to shared arrays. Dates are built one at a
-time, so many asked for at once don't all lie half-built in memory.
+time.
+
+**At most four dates in use at once** (added after independent testing: 150 step-free searches over 14
+dates ran the server out of memory). A request holds its dates until it is answered; built in
+slices, all of them were held at once, evicted from the cache and built again. Now a request is let
+in when its dates (the neighbours too, for earlier and later) fit (`admission.ts`), a date in use
+isn't evicted, and beyond 100 waiting the answer is 503.
 
 Accepted when no piece of a build blocks for more than about 30 ms and the timetables are the same.
 

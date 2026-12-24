@@ -132,7 +132,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Feed | 1.69 M stop times, 82 k trips, 20 k stops |
 | Loading one day | 1.3 s (52 k trips kept), timetable 0.2 s: 6,576 patterns, 61,152 footpaths |
 | Binary cache | 79 MB; a server start 2.9 s -> 0.36 s (cache read 0.11 s), a CLI query 3.3 s -> 0.64 s; a second date 1.9 s -> 0.2 s |
-| A new date, server running | 55-109 ms, in slices: the server is never busy for more than 28 ms at a time (was 199-438 ms in one go); the first step-free one 424 ms, 28 ms at a time (was 542 ms); feed of 12-25 Dec |
+| A new date, server running | 55-109 ms, in slices: the server is busy for at most 33 ms at a time (was 199-438 ms in one go); the first step-free one 424 ms, 28 ms at a time (was 542 ms); feed of 12-25 Dec |
 | Station graphs | 68 stations, 1,532 pathways, 2,922 changes, 0.1 s |
 | Shapes | 7,572 shapes, 3.28 M points, 1.1 s, 43 MB kept; 52,251 of 52,273 trips of a day fit their shape |
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
@@ -267,6 +267,9 @@ keeps the three most recently used dates in memory, and serves:
   why there is no more (`{"reason":"timetable","date":"2026-12-25"}`), or null. Each side is
   searched for at most 3 s of work; `"reason":"time"` then says it was stopped, not that there is
   nothing more. Searches run in slices of about 15 ms, so other requests are answered meanwhile.
+  Searches and boards use at most four dates at once, so that asking for many can't fill the
+  memory; the others wait, and beyond 100 waiting the answer is 503 with `Retry-After`. The work
+  for a closed connection stops.
   `walk` is null, or `{"minutes":4}` when one can walk all the way: `journeys` are then only the
   ones faster than setting off on foot when they leave, and the page and the command line say so.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each

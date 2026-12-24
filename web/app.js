@@ -196,6 +196,7 @@ async function search(steps = {}, chosen = "") {
   $("trips").open = false; // the answer takes its place
   shown = undefined;
   journeys = [];
+  dropRefresh();
   $("notice").hidden = true;
   $("avoided").hidden = true;
   $("left").hidden = true;
@@ -266,15 +267,27 @@ async function ask(query) {
   return { body, ms: Math.round(performance.now() - started) };
 }
 
-/** How far the server's clock is ahead of this device's (ms). */
-let serverAhead = 0;
-const setServerClock = ({ answeredAt }) => (serverAhead = Date.parse(answeredAt) - Date.now());
-const due = (journey) => !journey.left && Date.parse(journey.leftAt) <= Date.now() + serverAhead;
+/** The server's clock when it answered last (ms), and this device's two clocks then. */
+let answered = { server: 0, steady: 0, wall: 0 };
+function setServerClock({ answeredAt }) {
+  answered = { server: Date.parse(answeredAt), steady: performance.now(), wall: Date.now() };
+}
+
+/**
+ * The server's clock now. The time since its answer comes from the clock nobody can set; that one
+ * may stand still while the device sleeps, so the other counts when it says more. Set forward, that
+ * only asks the server too early.
+ */
+function serverNow() {
+  return answered.server + Math.max(performance.now() - answered.steady, Date.now() - answered.wall);
+}
+const due = (journey) => !journey.left && Date.parse(journey.leftAt) <= serverNow();
 
 /** Shows an answer: the list and what is said about it, but selects none of the journeys. */
 function show({ body, ms }, added = "") {
   journeys = body.journeys;
   setServerClock(body);
+  dropRefresh();
   watchLeft();
   stepFree = body.stepFree;
   searchDate = body.date;
@@ -384,16 +397,24 @@ function showLeft() {
 // --- while the page stays open --------------------------------------------------------------
 
 let leftTimer;
-let askingAgain = false;
+/** The question refreshLeft waits for, if any. */
+let refreshing;
+const REFRESH_TIMEOUT = 15_000;
+
+/** Stops waiting for it: it is about journeys no longer shown. */
+function dropRefresh() {
+  refreshing?.abort();
+  refreshing = undefined;
+}
 
 /** Waits for the next of the journeys shown to leave. */
 function watchLeft() {
   clearTimeout(leftTimer);
   const times = journeys.filter((j) => !j.left).map((j) => Date.parse(j.leftAt));
   if (times.length === 0) return;
-  const wait = Math.min(...times) - Date.now() - serverAhead;
-  // Not longer than an hour: a timer can't wait for a date weeks away, and clocks get set.
-  leftTimer = setTimeout(refreshLeft, Math.min(Math.max(wait, 1000), 3_600_000));
+  const wait = Math.min(...times) - serverNow();
+  // Looks at the clock every minute: a timer stands still while the device sleeps.
+  leftTimer = setTimeout(refreshLeft, Math.min(Math.max(wait, 1000), 60_000));
 }
 
 /**
@@ -402,23 +423,24 @@ function watchLeft() {
  * what was known. A page in the background waits until it is looked at.
  */
 async function refreshLeft() {
-  if (askingAgain || document.hidden) return;
+  if (refreshing || document.hidden) return;
   if (!journeys.some(due)) return watchLeft();
   const shownNow = journeys;
-  askingAgain = true;
+  const mine = (refreshing = new AbortController());
+  const timeout = setTimeout(() => mine.abort(), REFRESH_TIMEOUT);
   let answer;
   try {
-    const response = await fetch(`/api/plan?${withSteps(shown.query, shown)}`);
+    const response = await fetch(`/api/plan?${withSteps(shown.query, shown)}`, { signal: mine.signal });
     if (response.ok) answer = await response.json();
   } catch {
-    // The server can't be reached: nobody asked for anything just now, so it isn't said.
+    // The server can't be reached, or takes too long: nobody asked for anything just now, so it isn't said.
   }
-  askingAgain = false;
-  if (journeys === shownNow) {
-    if (answer) setServerClock(answer); // this device's may have been set since
-    const known = new Map(answer?.journeys.map((j) => [identity(j), j]));
-    update(journeys.map((j) => known.get(identity(j)) ?? (due(j) ? { ...j, left: true } : j)));
-  }
+  clearTimeout(timeout);
+  if (journeys !== shownNow) return; // another search since: it watches its own
+  refreshing = undefined;
+  if (answer) setServerClock(answer);
+  const known = new Map(answer?.journeys.map((j) => [identity(j), j]));
+  update(journeys.map((j) => known.get(identity(j)) ?? (due(j) ? { ...j, left: true } : j)));
   watchLeft();
 }
 
