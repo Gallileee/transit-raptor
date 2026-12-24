@@ -1,5 +1,34 @@
 # Progress log
 
+## 2026-12-24: a page left open, a new date in slices, your trips
+
+Why: next step 2 of the entry below, the README's limitation about a new date, and asking for the
+same trip every day.
+
+Done (plan: docs/plans/2026-12-24-open-page-slices-trips.md):
+- When a journey should have left, the open page asks again and marks it, or shows the delay.
+  API: `leftAt`, `answeredAt`.
+- pieces.ts: cutting a date, its timetable, footpaths, station changes and the mirror are generators;
+  service.ts runs them in slices, one date at a time, and keeps footpaths and stop names per feed.
+- web/trips.js: "Your trips" (recent and pinned) in localStorage.
+
+Verified: typecheck; 401 unit tests; build; 98 e2e (Edge). On the PID feed of 12-25 Dec:
+- Longest time the server was blocked: a new date 16-33 ms (was 199-438), the first step-free one
+  28 ms (was 542), the first "arrive by" on a new date 34-50 ms (was 400).
+- Timetables and their mirrors on 12, 17, 20 and 25 Dec, step-free or not, are deeply equal to main's.
+- On the page left open, I. P. Pavlova to Lazarská, the 02:18 journey was marked at 02:19:00, with one
+  request.
+- After independent testing: 150 step-free searches over 14 dates at once peak at 594 MB of heap (main
+  2,913 MB; out of memory before the limit on dates in use), 144 answered and 6 refused with 503.
+- 375 and 1440 px, light and dark: no overflow, no console errors.
+
+Not verified: with Golemio itself (a late vehicle is tested with changed answers only).
+
+Next steps:
+1. Reading a new feed (`--reload`) still blocks while its cache is written or read.
+2. Delays of the journeys shown aren't refreshed between departures, as the board's are.
+3. Another feed with untimed stops, to try `interpolateTimes` on real gaps (needs the owner's approval).
+
 ## 2026-12-22 (second run): already left, earlier and later, icons for installing
 
 Why: next steps 1, 2 and 4 of the entry below.

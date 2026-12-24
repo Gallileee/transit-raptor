@@ -3,10 +3,12 @@
  * turned into plain JSON (names, times, colours, coordinates) for the web page.
  */
 import { type Arrivals, earlierJourneys, laterJourneys } from "./around.js";
+import { Admission } from "./admission.js";
 import { arrivingBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
-import { type Access, coveredDates, type Feed, feedForDate, prevId } from "./gtfs.js";
-import { earliestTrip, type InPieces, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
+import { type Access, type CompiledFeed, coveredDates, cuttingFeed, type Feed, prevId } from "./gtfs.js";
+import type { InPieces } from "./pieces.js";
+import { earliestTrip, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
 import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
@@ -30,7 +32,7 @@ import {
   serviceSeconds,
   wallClock,
 } from "./time.js";
-import { buildTimetable, departure as departureAt, directWalk, type Timetable, viaStreet } from "./timetable.js";
+import { buildingTimetable, departure as departureAt, directWalk, findingFootpaths, type Footpath, type Timetable, viaStreet } from "./timetable.js";
 
 /** Something the caller got wrong (an unknown stop, a malformed time): HTTP 400, not 500. */
 export class RequestError extends Error {
@@ -45,8 +47,8 @@ export class RequestError extends Error {
 export interface Loaded {
   readonly feed: Feed;
   readonly timetable: Timetable;
-  /** Built on first use (about 0.3 s for Prague) and then kept with the date. */
-  readonly stepFreeTimetable: () => Timetable;
+  /** Built on first use and then kept with the date. */
+  readonly stepFreeTimetable: () => Promise<Timetable>;
   readonly index: StopIndex;
   readonly tripById: Map<string, Feed["trips"][number]>;
   /** Street geometry; shared by all dates (shapes don't change from day to day). */
@@ -82,6 +84,24 @@ export interface FeedInfo {
 /** The zone a feed's times are in: its own, else this machine's. */
 function zoneOf(opened: OpenedFeed): string {
   return opened.compiled.timeZone ?? localZone();
+}
+
+/**
+ * What every date of a feed has in common, made with the first date that needs it: more than half
+ * of the work of a date, for Prague.
+ */
+interface Shared {
+  index?: StopIndex;
+  footpaths?: Footpath[][];
+  stepFreeFootpaths?: Footpath[][];
+}
+
+const shared = new WeakMap<CompiledFeed, Shared>();
+
+function sharedOf(compiled: CompiledFeed): Shared {
+  let known = shared.get(compiled);
+  if (!known) shared.set(compiled, (known = {}));
+  return known;
 }
 
 /** One FeedInfo per opened feed, made when the first date is loaded from it. */
@@ -226,6 +246,8 @@ export interface PlannedJourneyJson extends JourneyJson {
    * delay, if known), as of this answer. Without live data that is by the timetable.
    */
   left: boolean;
+  /** The instant from which it has left (ISO 8601, UTC), as far as known now: a page left open asks again then. */
+  leftAt: string;
   /** One of the journeys `earlier` or `later` added, or null for the ones the search itself found. */
   added: Side | null;
   /** It arrives after the time to be there by: only an added one can. */
@@ -287,6 +309,8 @@ export interface PlanResponse {
   ends: Record<Side, EndJson | null>;
   /** Live delays on the rides of the next hour: as for departure boards. */
   live: "on" | "off" | "error" | "limited";
+  /** This server's clock (ISO 8601, UTC): what `left` is as of, and what to compare `leftAt` with. */
+  answeredAt: string;
   /**
    * Rides live data said are cancelled, in the journeys first found: the journeys were planned
    * again without them (up to REPLANS times). Empty without live data.
@@ -391,15 +415,20 @@ const MAX_STEPS = 10;
 const MAX_BETWEEN = 30;
 /** At most this much work on each side (ms), then the answer says it stopped there. */
 const LOOK_FOR = 3_000;
+/** At most this many requests wait for a date to be free (see admission.ts), then they are refused. */
+const MAX_WAITING = 100;
 
 /**
- * Works through a search in slices, and lets the server answer other requests between them: a
- * list of a whole day from a hub takes seconds.
+ * Works through a search, or a date's timetable, in slices, and lets the server answer other
+ * requests between them: a list of a whole day from a hub takes seconds.
  */
 class Slices {
   private static readonly LENGTH = 15;
   private since = performance.now();
   private before = 0;
+
+  /** Once `signal` aborts (the one asking is gone) the work stops at its next pause. */
+  constructor(private readonly signal?: AbortSignal) {}
 
   /** Milliseconds worked so far, without the time others had in between. */
   get worked(): number {
@@ -410,6 +439,7 @@ class Slices {
   async pause(): Promise<void> {
     if (performance.now() - this.since < Slices.LENGTH) return;
     await this.during(() => new Promise<void>((resolve) => setImmediate(resolve)));
+    this.signal?.throwIfAborted();
   }
 
   /** Waits for something that isn't this search's work. */
@@ -422,9 +452,9 @@ class Slices {
     }
   }
 
-  async finish<T>(search: InPieces<T>): Promise<T> {
+  async finish<T>(work: InPieces<T>): Promise<T> {
     for (;;) {
-      const { done, value } = search.next();
+      const { done, value } = work.next();
       if (done) return value;
       await this.pause();
     }
@@ -483,6 +513,9 @@ export class Planner {
   /** See LOOK_FOR; tests set less. */
   lookFor = LOOK_FOR;
   private liveErrorLogged = 0;
+  /** The last timetable asked to be built: see inTurn. */
+  private building: Promise<unknown> = Promise.resolve();
+  private readonly admission: Admission;
 
   constructor(
     readonly gtfsDir: string,
@@ -490,7 +523,10 @@ export class Planner {
     private readonly keep = 2,
     private readonly log: (line: string) => void = () => {},
     private readonly cacheDir: string | undefined = undefined,
-  ) {}
+  ) {
+    // One more than are kept, so that a date's last request doesn't hold up all the others.
+    this.admission = new Admission(keep + 1, MAX_WAITING, () => this.trim());
+  }
 
   /** The feed for all dates, read once; a failure isn't kept, so the next request retries. */
   private open(): Promise<OpenedFeed> {
@@ -516,28 +552,62 @@ export class Planner {
       this.cache.set(key, cached);
       return cached;
     }
-    const loading = this.open().then((opened) => {
-      const { compiled, shapes } = opened;
-      const feed = feedForDate(compiled, date);
-      let stepFree: Timetable | undefined;
-      return {
-        feed,
-        timetable: buildTimetable(feed),
-        stepFreeTimetable: () => (stepFree ??= buildTimetable(feed, { stepFree: true })),
-        index: new StopIndex(feed.stops),
-        tripById: new Map(feed.trips.map((t) => [t.id, t])),
-        shapes,
-        info: feedInfo(opened, this.now()),
-        clock: clockFor(date, zoneOf(opened)),
-        clockChange: (from: number, to: number) => clockChangeBetween(date, from, to, zoneOf(opened)),
-      };
-    });
+    const loading = this.open().then((opened) => this.inTurn((slices) => this.build(opened, date, slices)));
     loading.catch(() => {
       if (this.cache.get(key) === loading) this.cache.delete(key); // don't cache a failure
     });
     this.cache.set(key, loading);
-    while (this.cache.size > this.keep) this.cache.delete(this.cache.keys().next().value!);
+    this.trim(key);
     return loading;
+  }
+
+  /**
+   * Lets go of the dates used longest ago, down to `keep`. Not of one in use (nor of `latest`): it
+   * would stay in memory anyway, and be built once more for the next request.
+   */
+  private trim(latest?: string): void {
+    for (const key of [...this.cache.keys()]) {
+      if (this.cache.size <= this.keep) return;
+      if (key !== latest && !this.admission.inUse(key)) this.cache.delete(key);
+    }
+  }
+
+  /** One date's timetable, a slice at a time. */
+  private async build(opened: OpenedFeed, date: ServiceDate, slices: Slices): Promise<Loaded> {
+    const { compiled, shapes } = opened;
+    const common = sharedOf(compiled);
+    const feed = await slices.finish(cuttingFeed(compiled, date));
+    common.footpaths ??= await slices.finish(findingFootpaths(feed));
+    const timetable = await slices.finish(buildingTimetable(feed, { footpaths: common.footpaths }));
+    common.index ??= new StopIndex(feed.stops);
+    await slices.pause();
+    let stepFree: Promise<Timetable> | undefined;
+    const buildStepFree = async (own: Slices) => {
+      common.stepFreeFootpaths ??= await own.finish(findingFootpaths(feed, { stepFree: true }));
+      return own.finish(buildingTimetable(feed, { stepFree: true, footpaths: common.stepFreeFootpaths }));
+    };
+    return {
+      feed,
+      timetable,
+      stepFreeTimetable: () => (stepFree ??= this.inTurn(buildStepFree)),
+      index: common.index,
+      tripById: new Map(feed.trips.map((t) => [t.id, t])),
+      shapes,
+      info: feedInfo(opened, this.now()),
+      clock: clockFor(date, zoneOf(opened)),
+      clockChange: (from: number, to: number) => clockChangeBetween(date, from, to, zoneOf(opened)),
+    };
+  }
+
+  /**
+   * Builds one timetable at a time: several at once would each be slowed down by the others.
+   * How many are asked for at once is up to `admission`.
+   */
+  private inTurn<T>(build: (slices: Slices) => Promise<T>): Promise<T> {
+    const turn = this.building.then(() => build(new Slices()));
+    const done = () => {}; // the one asking hears of a failure, not the next in turn
+    this.building = turn.then(done, done);
+    return turn;
   }
 
   /**
@@ -623,7 +693,9 @@ export class Planner {
 
   /** Stop names for an autocomplete box. */
   async stops(text: string, date?: string): Promise<string[]> {
-    const { index } = await this.load(date ? parseDate(date) : this.today(await this.zone()));
+    if (date) parseDate(date); // the names are the same every day; a bad date is still an error
+    const { compiled } = await this.open();
+    const index = (sharedOf(compiled).index ??= new StopIndex(compiled.stops));
     const match = index.find(text, 10);
     return match.kind === "found" ? [match.name] : match.kind === "ambiguous" ? match.names : match.suggestions;
   }
@@ -632,7 +704,7 @@ export class Planner {
    * The next departures from every platform of a stop, from the timetable: one line per trip
    * that lets passengers on there and goes on (a trip ending there is an arrival, not listed).
    */
-  async departures(request: DeparturesRequest): Promise<DeparturesResponse> {
+  async departures(request: DeparturesRequest, signal?: AbortSignal): Promise<DeparturesResponse> {
     const { date, at: from, zone } = await this.when(request.date, request.time);
     const limit = request.limit ?? 20;
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new RequestError("limit must be a whole number from 1 to 100");
@@ -640,6 +712,13 @@ export class Planner {
     if (!Number.isInteger(window) || window < 1 || window > 24 * 60) {
       throw new RequestError("window must be a whole number of minutes from 1 to 1440");
     }
+    return this.admission.using([formatDate(date)], signal, () => this.board(request, { date, from, zone, limit, window }));
+  }
+
+  private async board(
+    request: DeparturesRequest,
+    { date, from, zone, limit, window }: { date: ServiceDate; from: number; zone: string; limit: number; window: number },
+  ): Promise<DeparturesResponse> {
     const loaded = await this.load(date);
     const stop = resolve(loaded.index, request.stop, "stop");
     const { feed, timetable } = loaded;
@@ -760,7 +839,8 @@ export class Planner {
     }
   }
 
-  async plan(request: PlanRequest): Promise<PlanResponse> {
+  /** Journeys; `signal` aborts when nobody waits for them any more. */
+  async plan(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
     if (request.arriveBy && !request.time) throw new RequestError("time is required with arriveBy");
     const { date, at, zone } = await this.when(request.date, request.time, request.arriveBy);
     const window = request.window ?? 60;
@@ -777,13 +857,23 @@ export class Planner {
         throw new RequestError(`${side} must be a whole number from 0 to ${MAX_STEPS}`);
       }
     }
+    // Earlier and later ones may be on the day before or after.
+    const dates = [0, ...(steps.earlier + steps.later > 0 ? [-1, 1] : [])].map((n) => formatDate(addDays(date, n)));
+    return this.admission.using(dates, signal, () => this.journeys(request, { date, at, zone, window, maxTransfers, steps }, signal));
+  }
+
+  private async journeys(
+    request: PlanRequest,
+    { date, at, zone, window, maxTransfers, steps }: { date: ServiceDate; at: number; zone: string; window: number; maxTransfers: number; steps: Record<Side, number> },
+    signal: AbortSignal | undefined,
+  ): Promise<PlanResponse> {
     const loaded = await this.load(date);
     const from = resolve(loaded.index, request.from, "from");
     const to = resolve(loaded.index, request.to, "to");
     const query = { from: from.stops, to: to.stops, maxTransfers };
     const stepFree = request.stepFree === true;
     const timetableOf = (l: Loaded) => (stepFree ? l.stepFreeTimetable() : l.timetable);
-    const asked: Day = { date, loaded, timetable: timetableOf(loaded), offset: 0, skip: new Set(), known: new Map() };
+    const asked: Day = { date, loaded, timetable: await timetableOf(loaded), offset: 0, skip: new Set(), known: new Map() };
     const days = new Map<number, Day | undefined>([[0, asked]]);
     /** The day asked about (0), the one before (-1) or after (1); undefined outside the timetable. */
     const dayAt = async (n: number): Promise<Day | undefined> => {
@@ -792,6 +882,7 @@ export class Planner {
       let day: Day | undefined;
       if (covers(loaded.info, other)) {
         const l = await this.load(other);
+        const timetable = await timetableOf(l);
         const offset = (serviceDayStart(other, zone) - serviceDayStart(date, zone)) / 1000;
         const shown = {
           ...l,
@@ -799,7 +890,7 @@ export class Planner {
           clockChange: (a: number, b: number) => loaded.clockChange(a + offset, b + offset),
         };
         // A new feed swapped in just now numbers its stops anew: not to be mixed with this one.
-        if (l.info === loaded.info) day = { date: other, loaded: shown, timetable: timetableOf(l), offset, skip: new Set(), known: new Map() };
+        if (l.info === loaded.info) day = { date: other, loaded: shown, timetable, offset, skip: new Set(), known: new Map() };
       }
       days.set(n, day);
       return day;
@@ -807,7 +898,7 @@ export class Planner {
 
     // Planned on the timetable, then asked about live; rides found cancelled are planned around
     // (the trips skipped), and the new journeys asked about in turn.
-    const slices = new Slices();
+    const slices = new Slices(signal);
     const beyond = { dayAt: (n: number) => slices.during(() => dayAt(n)), query, short: !request.list, slices, lookFor: this.lookFor };
     const avoided: AvoidedJson[] = [];
     let found: Found[];
@@ -860,14 +951,17 @@ export class Planner {
       }
       if (cancelled === 0) break;
     }
-    const now = serviceSeconds(this.now(), date, zone);
+    const answeredAt = this.now();
+    const now = serviceSeconds(answeredAt, date, zone);
     const walk = directWalk(asked.timetable, from.stops, to.stops);
     const journeys: PlannedJourneyJson[] = [];
     for (const f of found) {
       const { day, journey: j, added } = f;
+      const gone = leftFrom(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known));
       const json: PlannedJourneyJson = {
         ...journeyJson(day.loaded, j, day.timetable, day.known),
-        left: hasLeft(j, now - day.offset, firstVehicle(j, day.loaded.feed, day.known)),
+        left: now - day.offset >= gone,
+        leftAt: instantOf(day.date, gone, zone).toISOString(),
         added,
         missesDeadline: request.arriveBy === true && arrives(f) > at,
       };
@@ -886,6 +980,7 @@ export class Planner {
       journeys,
       ends,
       live: state,
+      answeredAt: answeredAt.toISOString(),
       avoided,
       feed: loaded.info,
     };
@@ -1029,19 +1124,25 @@ function firstVehicle(journey: Journey, feed: Feed, known: ReadonlyMap<string, L
   return ride && known.get(liveKey(ride.tripId, feed.stops[ride.from]!.id));
 }
 
-/**
- * Whether a journey can't be caught any more at `now` (seconds of its service day): the minute it
- * leaves in is over, as on a departures board. A late first vehicle (`live`) leaves when it is
- * expected, and one still at the stop hasn't left; a walk to it starts that much later too.
- */
+/** Whether a journey can't be caught any more at `now` (seconds of its service day): see leftFrom. */
 export function hasLeft(journey: Journey, now: number, live?: LiveDeparture): boolean {
+  return now >= leftFrom(journey, now, live);
+}
+
+/**
+ * From when (seconds of its service day) a journey can't be caught any more, as known at `now`: the
+ * minute it leaves in is over, as on a departures board. A late first vehicle (`live`) leaves when
+ * it is expected, and one still at the stop hasn't left; a walk to it starts that much later too.
+ */
+function leftFrom(journey: Journey, now: number, live?: LiveDeparture): number {
   const minute = Math.floor(now / 60) * 60;
+  const over = (leaves: number) => (Math.floor(leaves / 60) + 1) * 60;
   const ride = journey.legs.find((l) => l.kind === "ride");
-  if (!ride) return journey.departure < minute;
+  if (!ride) return over(journey.departure);
   const walk = ride.departure - journey.departure;
   let leaves = ride.departure + (live?.delay ?? 0);
   if (live?.atStop && !live.canceled) leaves = Math.max(leaves, minute);
-  return leaves - walk < minute;
+  return over(leaves - walk);
 }
 
 function resolve(index: StopIndex, text: string, field: string): { name: string; stops: number[] } {

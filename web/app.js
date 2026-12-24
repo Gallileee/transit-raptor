@@ -2,6 +2,7 @@
 // Everything shown comes from the JSON API and is written with textContent, never as HTML.
 
 import { clockChangeText, clockIn, zoneOrDevice } from "./clock.js";
+import { forget, readTrips, remember, setPinned, writeTrips } from "./trips.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
@@ -94,6 +95,72 @@ function autocomplete(input, list) {
 autocomplete($("from"), $("from-list"));
 autocomplete($("to"), $("to-list"));
 
+// --- your trips -----------------------------------------------------------------------------
+
+const storage = () => localStorage; // reading it throws where the browser blocks it
+const tripName = (trip) => `${trip.from} → ${trip.to}`;
+
+/** Changes the stored list (as it is now: another tab may have changed it) and shows it. */
+function changeTrips(change) {
+  writeTrips(storage, change(readTrips(storage)));
+  showTrips();
+}
+
+function showTrips() {
+  const trips = readTrips(storage);
+  $("trips").hidden = trips.length === 0;
+  $("trips").querySelector("ul").replaceChildren(...trips.map(tripItem));
+}
+
+function tripItem(trip, index) {
+  const item = el("li");
+  const go = el("button", "trip", tripName(trip));
+  go.type = "button";
+  if (trip.stepFree) go.append(" ", el("span", "", "step-free"));
+  go.addEventListener("click", () => {
+    if (trip.stepFree) $("stepFree").checked = true; // never turned off here: someone may need it
+    feedAsked.then(() => leaveNow(trip.from, trip.to)); // now by the feed's clock
+  });
+  const full = `${tripName(trip)}${trip.stepFree ? ", step-free" : ""}`;
+  const pin = iconButton("pin", `Pin ${full}`, () => {
+    changeTrips((trips) => setPinned(trips, trip, !trip.pinned));
+    const moved = readTrips(storage).findIndex((t) => t.from === trip.from && t.to === trip.to && t.stepFree === trip.stepFree);
+    focusTrip(moved, ".pin");
+  });
+  pin.ariaPressed = String(trip.pinned);
+  const remove = iconButton("remove", `Remove ${full}`, () => {
+    changeTrips((trips) => forget(trips, trip));
+    focusTrip(index, ".remove");
+  });
+  item.append(go, pin, remove);
+  return item;
+}
+
+/** The buttons are new after a change: the focus goes on to the one in its place, or the last. */
+function focusTrip(index, button) {
+  const items = $("trips").querySelectorAll("li");
+  (items[Math.min(index, items.length - 1)]?.querySelector(button) ?? $("from")).focus();
+}
+
+function iconButton(icon, label, act) {
+  const button = el("button", `icon ${icon}`);
+  button.type = "button";
+  button.ariaLabel = label;
+  button.title = label;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#${icon}`);
+  svg.append(use);
+  button.append(svg);
+  button.addEventListener("click", act);
+  return button;
+}
+
+$("trips").open = !(params.get("from") && params.get("to"));
+showTrips();
+window.addEventListener("storage", showTrips);
+
 // --- searching ------------------------------------------------------------------------------
 
 form.addEventListener("submit", (event) => {
@@ -126,8 +193,10 @@ async function search(steps = {}, chosen = "") {
   setByHand.add("time");
 
   setStatus("Searching…");
+  $("trips").open = false; // the answer takes its place
   shown = undefined;
   journeys = [];
+  dropRefresh();
   $("notice").hidden = true;
   $("avoided").hidden = true;
   $("left").hidden = true;
@@ -140,6 +209,7 @@ async function search(steps = {}, chosen = "") {
   if (!answer) return;
   shown = { query, ...steps };
   show(answer);
+  changeTrips((trips) => remember(trips, { from: origin, to: destination, stepFree }));
   // The first one to still be caught, of those searched for before those added around them.
   if (journeys.length === 0) return;
   // The one chosen before a reload, or by who sent the link.
@@ -197,9 +267,28 @@ async function ask(query) {
   return { body, ms: Math.round(performance.now() - started) };
 }
 
+/** The server's clock when it answered last (ms), and this device's two clocks then. */
+let answered = { server: 0, steady: 0, wall: 0 };
+function setServerClock({ answeredAt }) {
+  answered = { server: Date.parse(answeredAt), steady: performance.now(), wall: Date.now() };
+}
+
+/**
+ * The server's clock now. The time since its answer comes from the clock nobody can set; that one
+ * may stand still while the device sleeps, so the other counts when it says more. Set forward, that
+ * only asks the server too early.
+ */
+function serverNow() {
+  return answered.server + Math.max(performance.now() - answered.steady, Date.now() - answered.wall);
+}
+const due = (journey) => !journey.left && Date.parse(journey.leftAt) <= serverNow();
+
 /** Shows an answer: the list and what is said about it, but selects none of the journeys. */
 function show({ body, ms }, added = "") {
   journeys = body.journeys;
+  setServerClock(body);
+  dropRefresh();
+  watchLeft();
   stepFree = body.stepFree;
   searchDate = body.date;
   destination = body.to;
@@ -305,16 +394,95 @@ function showLeft() {
   $("left").firstElementChild.textContent = journeys.length === 1 ? "This journey has already left." : "All of these have already left.";
 }
 
-/** The same trip, leaving at this moment, whatever was asked before. */
-$("leave-now").addEventListener("click", () => {
-  [$("from").value, $("to").value] = [origin, destination];
+// --- while the page stays open --------------------------------------------------------------
+
+let leftTimer;
+/** The question refreshLeft waits for, if any. */
+let refreshing;
+const REFRESH_TIMEOUT = 15_000;
+
+/** Stops waiting for it: it is about journeys no longer shown. */
+function dropRefresh() {
+  refreshing?.abort();
+  refreshing = undefined;
+}
+
+/** Waits for the next of the journeys shown to leave. */
+function watchLeft() {
+  clearTimeout(leftTimer);
+  const times = journeys.filter((j) => !j.left).map((j) => Date.parse(j.leftAt));
+  if (times.length === 0) return;
+  const wait = Math.min(...times) - serverNow();
+  // Looks at the clock every minute: a timer stands still while the device sleeps.
+  leftTimer = setTimeout(refreshLeft, Math.min(Math.max(wait, 1000), 60_000));
+}
+
+/**
+ * When a journey should have left, asks the server again: its vehicle may be late by now. The list
+ * stays as it is, only what changed about its journeys is shown. Without an answer they leave by
+ * what was known. A page in the background waits until it is looked at.
+ */
+async function refreshLeft() {
+  if (refreshing || document.hidden) return;
+  if (!journeys.some(due)) return watchLeft();
+  const shownNow = journeys;
+  const mine = (refreshing = new AbortController());
+  const timeout = setTimeout(() => mine.abort(), REFRESH_TIMEOUT);
+  let answer;
+  try {
+    const response = await fetch(`/api/plan?${withSteps(shown.query, shown)}`, { signal: mine.signal });
+    if (response.ok) answer = await response.json();
+  } catch {
+    // The server can't be reached, or takes too long: nobody asked for anything just now, so it isn't said.
+  }
+  clearTimeout(timeout);
+  if (journeys !== shownNow) return; // another search since: it watches its own
+  refreshing = undefined;
+  if (answer) setServerClock(answer);
+  const known = new Map(answer?.journeys.map((j) => [identity(j), j]));
+  update(journeys.map((j) => known.get(identity(j)) ?? (due(j) ? { ...j, left: true } : j)));
+  watchLeft();
+}
+
+document.addEventListener("visibilitychange", refreshLeft);
+
+/** Puts what is new about the journeys shown in their places; what is selected, open and focused stays so. */
+function update(next) {
+  const allLeft = (list) => list.every((j) => j.left);
+  const turned = allLeft(journeys) !== allLeft(next); // said once instead of on each, or back
+  const before = journeys;
+  journeys = next;
+  next.forEach((journey, i) => {
+    const old = results.children[i];
+    if (!turned && JSON.stringify(journey) === JSON.stringify(before[i])) return;
+    const item = journeyItem(journey, i);
+    item.ariaSelected = old.ariaSelected;
+    const open = new Set([...old.querySelectorAll("details[open]")].map((d) => d.dataset.key));
+    for (const details of item.querySelectorAll("details")) details.open = open.has(details.dataset.key);
+    const focusable = (node) => [node, ...node.querySelectorAll("a, button, summary")];
+    const focused = focusable(old).indexOf(document.activeElement);
+    old.replaceWith(item);
+    if (focused >= 0) (focusable(item)[focused] ?? item).focus({ preventScroll: true });
+  });
+  showLeft();
+  const selected = [...results.children].findIndex((item) => item.ariaSelected === "true");
+  if (selected < 0) return;
+  showUrl(selected); // the suggested one may be another now
+  const drawnFrom = ({ legs, fallback }) => JSON.stringify([legs, fallback]);
+  if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) draw(next[selected], { fit: false });
+}
+
+/** A trip, leaving at this moment, whatever was asked before. */
+function leaveNow(from, to) {
+  [$("from").value, $("to").value] = [from, to];
   form.elements.arriveBy[0].checked = true; // "Leave at": .value = "" does nothing in Chromium
   labelWindow();
   setByHand.clear();
   defaultWhen(feed?.timeZone);
   search();
   $("status").focus(); // the button is gone
-});
+}
+$("leave-now").addEventListener("click", () => leaveNow(origin, destination));
 
 /** Rides live data said are cancelled, which the journeys shown were planned around. */
 function showAvoided(avoided) {

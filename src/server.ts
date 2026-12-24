@@ -5,7 +5,7 @@
  *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
- *   GET /, /app.js, /clock.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /, /app.js, /clock.js, /trips.js, /style.css, /departures, /departures.js -> the pages
  *   GET /icon-192.png, /icon-512.png, /icon-maskable-512.png -> the manifest's icons, for installing
  *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
@@ -16,6 +16,7 @@
 import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { BusyError } from "./admission.js";
 import { FeedError } from "./gtfs.js";
 import { type Planner, RequestError } from "./service.js";
 import { TimeError } from "./time.js";
@@ -26,6 +27,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/clock.js": { file: "clock.js", type: "text/javascript; charset=utf-8" },
+  "/trips.js": { file: "trips.js", type: "text/javascript; charset=utf-8" },
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },
@@ -49,7 +51,11 @@ const CSP = [
 
 export function createAppServer(planner: Planner, log: (line: string) => void = () => {}): Server {
   return createServer((req, res) => {
-    handle(planner, req, res).catch((e: unknown) => {
+    // A closed connection: nobody waits for the answer any more.
+    const gone = new AbortController();
+    res.once("close", () => gone.abort());
+    handle(planner, req, res, gone.signal).catch((e: unknown) => {
+      if (gone.signal.aborted) return;
       log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
       if (!res.headersSent) json(res, 500, { error: "internal error" });
       else res.end();
@@ -57,7 +63,7 @@ export function createAppServer(planner: Planner, log: (line: string) => void = 
   });
 }
 
-async function handle(planner: Planner, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(planner: Planner, req: IncomingMessage, res: ServerResponse, signal: AbortSignal): Promise<void> {
   const url = new URL(req.url ?? "/", "http://localhost");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
@@ -103,7 +109,7 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           time: p.get("time") || undefined,
           limit: number(p.get("limit"), "limit"),
           window: number(p.get("window"), "window"),
-        }),
+        }, signal),
       );
       return;
     }
@@ -128,7 +134,7 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           stepFree: flag(p.get("stepFree")),
           earlier: number(p.get("earlier"), "earlier"),
           later: number(p.get("later"), "later"),
-        }),
+        }, signal),
       );
       return;
     }
@@ -139,6 +145,11 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
     }
     if (e instanceof TimeError) {
       json(res, 400, { error: e.message, suggestions: [] });
+      return;
+    }
+    if (e instanceof BusyError) {
+      res.setHeader("Retry-After", String(e.retryAfterSeconds));
+      json(res, 503, { error: e.message });
       return;
     }
     if (e instanceof FeedError) {

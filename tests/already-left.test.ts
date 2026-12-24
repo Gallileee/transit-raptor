@@ -34,6 +34,21 @@ describe("journeys that have already left", () => {
     expect((await ask(at(8, 3), { time: "08:00", arriveBy: false })).left).toEqual(["08:05 false", "08:00 true"]);
   });
 
+  it("say from when they have left, by the server's clock", async () => {
+    const leaving = async (now: Date, live?: Record<string, Partial<LiveDeparture>>) => {
+      const { answer } = await ask(now, {}, live);
+      expect(answer.answeredAt).toBe(now.toISOString());
+      return answer.journeys.map((j) => j.leftAt);
+    };
+    const bus = liveKey("L3express", "A");
+    expect(await leaving(at(8, 0))).toEqual([at(8, 6).toISOString(), at(8, 11).toISOString()]);
+    expect((await leaving(at(8, 4), { [bus]: { delay: 150 } }))[0]).toBe(at(8, 8).toISOString());
+    // Still at the stop: at least until this minute is over.
+    expect((await leaving(at(8, 9, 30), { [bus]: { delay: 0, atStop: true } }))[0]).toBe(at(8, 10).toISOString());
+    const night = (await ask(at(23, 0), { date: "2026-11-11", time: "00:30" })).answer.journeys;
+    expect(night.find((j) => j.departure === "23:55")!.leftAt).toBe(at(23, 56).toISOString());
+  });
+
   it("depend on the date: yesterday's have, tomorrow's haven't", async () => {
     expect((await ask(at(7, 0, 0, 11))).left).toEqual(["08:05 true", "08:10 true"]);
     expect((await ask(at(23, 0, 0, 9))).left).toEqual(["08:05 false", "08:10 false"]);

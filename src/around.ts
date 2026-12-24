@@ -20,7 +20,7 @@
  *
  * All of it in pieces: the generators yield undefined between searches, for the caller to pause.
  */
-import { mirrored } from "./arrive-by.js";
+import { mirroring } from "./arrive-by.js";
 import { type Journey, profiling, type Query, Search, withoutDetours } from "./raptor.js";
 import { DAY } from "./time.js";
 import { directWalk, type Timetable } from "./timetable.js";
@@ -43,13 +43,13 @@ function arrivals(query: Endpoints, journeys: Journey[]): number[] {
   return best;
 }
 
-/** The latest departure that is there by a time with at most k changes (-Infinity: none). */
-function lastDepartures(tt: Timetable, query: Endpoints): (by: number, k: number) => number {
+/** The latest departure that is there by a time with at most k changes (-Infinity: none), from the timetable `mirrored`. */
+function lastDepartures(mirrored: Timetable, query: Endpoints): (by: number, k: number) => number {
   const back = { ...query, from: query.to, to: query.from };
   const known = new Map<number, number[]>();
   return (by, k) => {
     let mirroredArrivals = known.get(by);
-    if (!mirroredArrivals) known.set(by, (mirroredArrivals = arrivals(back, searchFrom(mirrored(tt), back, -by))));
+    if (!mirroredArrivals) known.set(by, (mirroredArrivals = arrivals(back, searchFrom(mirrored, back, -by))));
     return -mirroredArrivals[k]!;
   };
 }
@@ -80,7 +80,7 @@ export function* laterJourneys(tt: Timetable, query: Endpoints, from: number, un
     }
     return;
   }
-  const lastDeparture = lastDepartures(tt, query);
+  const lastDeparture = lastDepartures(yield* mirroring(tt), query);
   while (from < until) {
     yield;
     const firsts = searchFrom(tt, query, from).map((j) => ({ transfers: j.transfers, departure: lastDeparture(j.arrival, j.transfers) }));
@@ -111,7 +111,7 @@ export function* earlierJourneys(tt: Timetable, query: Endpoints, from: number, 
     }
     return;
   }
-  const lastDeparture = lastDepartures(tt, query);
+  const lastDeparture = lastDepartures(yield* mirroring(tt), query);
   // What leaves from `until` on; to be worth taking, one that leaves before has to arrive before.
   const isListed = (arrival: number) => listed !== undefined && arrival >= listed.from && arrival < listed.until;
   const before = (arrival: number) => (isListed(arrival - 1) ? listed!.from - 1 : arrival - 1);

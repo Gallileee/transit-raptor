@@ -17,7 +17,8 @@
  */
 import { distanceMetres, METRES_PER_DEGREE } from "./geo.js";
 import type { Feed, Trip } from "./gtfs.js";
-import { DEFAULT_STATION, type StationOptions, stationTransfers } from "./stations.js";
+import { finish, type InPieces } from "./pieces.js";
+import { DEFAULT_STATION, findingStationTransfers, type StationOptions } from "./stations.js";
 
 export interface Pattern {
   readonly index: number;
@@ -75,6 +76,8 @@ export interface TimetableOptions {
   readonly station?: StationOptions;
   /** Only vehicles, stops and changes usable with a wheelchair (see the top of this file). */
   readonly stepFree?: boolean;
+  /** Those of another date of the same feed (findingFootpaths), as they are the same every day. */
+  readonly footpaths?: Footpath[][];
 }
 
 export interface Timetable {
@@ -101,10 +104,19 @@ export function departure(p: Pattern, trip: number, position: number): number {
 }
 
 export function buildTimetable(feed: Feed, options: TimetableOptions = {}): Timetable {
-  const { walk = DEFAULT_WALK, station = DEFAULT_STATION, stepFree = false } = options;
+  return finish(buildingTimetable(feed, options));
+}
+
+/** Trips, patterns or stops worked on between two yields: about a millisecond or two each. */
+const PIECE = 1000;
+
+export function* buildingTimetable(feed: Feed, options: TimetableOptions = {}): InPieces<Timetable> {
+  const { stepFree = false } = options;
   const trips = stepFree ? feed.trips.filter((t) => t.wheelchair !== 2).map((t) => stepFreeStops(feed, t)) : feed.trips;
   const groups = new Map<string, Trip[]>();
+  let grouped = 0;
   for (const trip of trips) {
+    if (++grouped % PIECE === 0) yield;
     const key = `${trip.routeId}|${trip.stops.join(",")}|${trip.canBoard.join("")}|${trip.canAlight.join("")}`;
     const group = groups.get(key);
     if (group) group.push(trip);
@@ -114,15 +126,20 @@ export function buildTimetable(feed: Feed, options: TimetableOptions = {}): Time
   const patterns: Pattern[] = [];
   for (const group of groups.values()) {
     group.sort((a, b) => a.departures[0]! - b.departures[0]! || a.arrivals.at(-1)! - b.arrivals.at(-1)!);
-    for (const lane of splitOvertaking(group)) patterns.push(makePattern(patterns.length, lane));
+    for (const lane of splitOvertaking(group)) {
+      patterns.push(makePattern(patterns.length, lane));
+      if (patterns.length % PIECE === 0) yield;
+    }
   }
 
   const stopPatterns: { pattern: number; position: number }[][] = feed.stops.map(() => []);
   for (const p of patterns) {
+    if (p.index % PIECE === 0) yield;
     p.stops.forEach((stop, position) => stopPatterns[stop]!.push({ pattern: p.index, position }));
   }
 
-  return { feed, stepFree, patterns, stopPatterns, footpaths: buildFootpaths(feed, walk, station, stepFree) };
+  const footpaths = options.footpaths ?? (yield* findingFootpaths(feed, options));
+  return { feed, stepFree, patterns, stopPatterns, footpaths };
 }
 
 /** The trip with getting on and off forbidden where the stop has no step-free access. */
@@ -171,8 +188,10 @@ export { distanceMetres } from "./geo.js";
  * so it isn't a comparison of every stop with every other one), plus transfers.txt entries,
  * which win when they say a walk takes longer or shorter. A stop without a level counts as
  * street level (0). Stations with pathways.txt get their changes from stations.ts instead.
+ * Nothing here depends on the date.
  */
-function buildFootpaths(feed: Feed, walk: WalkOptions, station: StationOptions, stepFree: boolean): Footpath[][] {
+export function* findingFootpaths(feed: Feed, options: TimetableOptions = {}): InPieces<Footpath[][]> {
+  const { walk = DEFAULT_WALK, station = DEFAULT_STATION, stepFree = false } = options;
   const best = feed.stops.map(() => new Map<number, number>());
   const street = feed.stops.map(() => new Set<number>());
   const usable = feed.stops.filter((s) => s.locationType === 0 && Number.isFinite(s.lat) && Number.isFinite(s.lon));
@@ -190,7 +209,9 @@ function buildFootpaths(feed: Feed, walk: WalkOptions, station: StationOptions, 
     if (cell) cell.push(stop.index);
     else cells.set(key, [stop.index]);
   }
+  let looked = 0;
   for (const stop of usable) {
+    if (++looked % PIECE === 0) yield;
     const [cy, cx] = cellOf(stop.lat, stop.lon);
     // A longitude degree is shorter than a latitude degree away from the equator, so the
     // search looks further in that direction.
@@ -212,12 +233,12 @@ function buildFootpaths(feed: Feed, walk: WalkOptions, station: StationOptions, 
   }
   // Inside stations with pathways.txt, the path through the station replaces the estimate from
   // distance and levels (both ways: it can be shorter or longer). transfers.txt has the last word.
-  const inside = stationTransfers(feed, walk, station);
+  const inside = yield* findingStationTransfers(feed, walk, station);
   if (stepFree) {
     // Where the station graph connects two stops only with stairs or escalators, there is no
     // step-free change, and the estimate from distance must not offer one either.
     for (const t of inside) best[t.from]!.delete(t.to);
-    for (const t of stationTransfers(feed, walk, station, true)) {
+    for (const t of yield* findingStationTransfers(feed, walk, station, true)) {
       best[t.from]!.set(t.to, t.seconds);
       if (t.street) street[t.from]!.add(t.to);
     }
@@ -234,14 +255,19 @@ function buildFootpaths(feed: Feed, walk: WalkOptions, station: StationOptions, 
   }
   // A stop with no step-free access can't be walked to or from either.
   const reachable = (stop: number) => !stepFree || feed.stops[stop]!.wheelchair !== 2;
-  return best.map((m, from) =>
-    reachable(from)
-      ? [...m]
-          .filter(([to]) => reachable(to))
-          .map(([to, seconds]): Footpath => (street[from]!.has(to) ? { to, seconds, street: true } : { to, seconds }))
-          .sort((a, b) => a.seconds - b.seconds)
-      : [],
-  );
+  const footpaths: Footpath[][] = [];
+  for (const [from, m] of best.entries()) {
+    if (from % PIECE === 0) yield;
+    footpaths.push(
+      reachable(from)
+        ? [...m]
+            .filter(([to]) => reachable(to))
+            .map(([to, seconds]): Footpath => (street[from]!.has(to) ? { to, seconds, street: true } : { to, seconds }))
+            .sort((a, b) => a.seconds - b.seconds)
+        : [],
+    );
+  }
+  return footpaths;
 }
 
 /** The walk from one place to another, in seconds, if one can walk all the way (else Infinity). */

@@ -132,6 +132,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Feed | 1.69 M stop times, 82 k trips, 20 k stops |
 | Loading one day | 1.3 s (52 k trips kept), timetable 0.2 s: 6,576 patterns, 61,152 footpaths |
 | Binary cache | 79 MB; a server start 2.9 s -> 0.36 s (cache read 0.11 s), a CLI query 3.3 s -> 0.64 s; a second date 1.9 s -> 0.2 s |
+| A new date, server running | 55-109 ms, in slices: the server is busy for at most 33 ms at a time (was 199-438 ms in one go); the first step-free one 424 ms, 28 ms at a time (was 542 ms); feed of 12-25 Dec |
 | Station graphs | 68 stations, 1,532 pathways, 2,922 changes, 0.1 s |
 | Shapes | 7,572 shapes, 3.28 M points, 1.1 s, 43 MB kept; 52,251 of 52,273 trips of a day fit their shape |
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
@@ -225,6 +226,8 @@ Exit codes: `0` journeys found, `1` no journey, `2` bad input or feed.
 
 !["Arrive by" 09:00 at the airport: a direct bus at 07:58, or leaving at 08:20 with one change, shown on the map](docs/arrive-by.jpg)
 
+![The start page with "Your trips": two pinned, two recent, one of them step-free](docs/your-trips.jpg)
+
 ```bash
 node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reload 5]
 ```
@@ -241,6 +244,9 @@ keeps the three most recently used dates in memory, and serves:
   ahead), a notice says only some lines are included, so a better journey may be missing.
   `plan` prints the same note on stderr. A journey that has already left says so, and the first
   one that can still be caught is selected; when all have left, a button searches again from now.
+  That goes on while the page is open: when a journey should have left, the page asks again.
+  "Your trips" keeps the last five trips searched for, and those pinned, in the browser
+  (`localStorage`, nothing on the server); a press searches one again, leaving now.
   "Earlier" and "Later" under the journeys add more on either side; the selected journey and the
   map stay, and the URL holds the steps, so a reload or a shared link shows the same list,
   with the same journey selected (`journey=`, when it isn't the one the page would select).
@@ -252,7 +258,8 @@ keeps the three most recently used dates in memory, and serves:
   With `arriveBy=1`, `time` (then required) is when to be there; the answer repeats `arriveBy`,
   and its `date` is the day before the one asked for a `time` before 03:00.
   Each journey's `left` is true when it can't be caught any more: the minute it leaves in is over,
-  with the live delay of its first vehicle where that is known.
+  with the live delay of its first vehicle where that is known. `leftAt` is the instant from which
+  that is so, by the server's clock, which `answeredAt` gives (both ISO 8601, UTC).
   `earlier=N` and `later=N` (0 to 10) add N steps of three journeys before and after the ones the
   search finds, up to the end of the service day before or after and never beyond the feed's
   dates. Times stay in terms of `date` ("23:55 (-1)"). An added journey has `added` ("earlier" or
@@ -260,6 +267,9 @@ keeps the three most recently used dates in memory, and serves:
   why there is no more (`{"reason":"timetable","date":"2026-12-25"}`), or null. Each side is
   searched for at most 3 s of work; `"reason":"time"` then says it was stopped, not that there is
   nothing more. Searches run in slices of about 15 ms, so other requests are answered meanwhile.
+  Searches and boards use at most four dates at once, so that asking for many can't fill the
+  memory; the others wait, and beyond 100 waiting the answer is 503 with `Retry-After`. The work
+  for a closed connection stops.
   `walk` is null, or `{"minutes":4}` when one can walk all the way: `journeys` are then only the
   ones faster than setting off on foot when they leave, and the page and the command line say so.
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
@@ -412,8 +422,9 @@ the journey, a cancelled ride faded, "Show on map" zooming to the way on, the wa
 the change at risk (its tooltip, popup on a phone, drawn last), "Show stop on map" (zoom read
 from Leaflet's proxy element, keyboard, phone scroll, reduced motion, a zoom animation in
 progress). `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
-instead", and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
-timetable's end, with a failed and an overtaken request. `e2e/install.e2e.ts`: the browser's own
+instead", a journey that leaves (or turns out to be late) while the page is open, and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
+timetable's end, with a failed and an overtaken request. `e2e/trips.e2e.ts`: "Your trips", by
+keyboard too. `e2e/install.e2e.ts`: the browser's own
 check that the pages can be installed, and that no launcher's shape cuts the maskable icon's drawing.
 It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any
@@ -455,13 +466,15 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   OpenStreetMap's footpaths (208 m here).
 - "Every journey" lists what leaves in the window asked for. One of them can be beaten by a journey
   just outside it (09:27->09:49 by 09:36->09:49); when "Later" adds that one, both stay.
-- The first search on a date still builds its timetable in one go: up to a second (step-free,
-  Prague) in which nothing else is answered.
+- The first search on a date waits for its timetable (about 0.1 s for Prague, 0.4 s for the first
+  step-free one). It is built in slices, so other requests are answered meanwhile. Reading a new
+  download (`--reload`) is not: while its cache is written or read, requests wait.
 - "Earlier" and "Later" go no further than the service day before and after the one searched, and
   30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
   the first. A journey that sets off before midnight is planned without the next date's own
   morning trips.
-- "Already left" is as of the search: the page doesn't count on while it is open. Without live
+- While the page is open, a journey is asked about again only when it should have left (and when
+  the page is next looked at, if it is in the background): delays in between aren't shown. Without live
   data (and on the command line, whose `plan` never asks for them) it goes by the timetable, so a
   late vehicle may still be there; with them, one more than 30 minutes late counts as gone.
 - Footpaths aren't chained (one walk between two vehicles). The paper assumes that a walk after a

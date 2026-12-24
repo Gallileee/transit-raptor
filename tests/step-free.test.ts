@@ -250,7 +250,7 @@ describe("step-free in the API and the CLI", () => {
   it("builds the step-free timetable once per date, and only when asked", async () => {
     const loaded = await planner.load({ year: 2026, month: 11, day: 10 });
     const first = loaded.stepFreeTimetable();
-    expect(first.stepFree).toBe(true);
+    expect((await first).stepFree).toBe(true);
     expect(loaded.stepFreeTimetable()).toBe(first);
     expect(loaded.timetable.stepFree).toBe(false);
   });

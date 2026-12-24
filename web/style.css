@@ -226,6 +226,79 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+/* The trips searched for lately and those pinned: open until there is an answer to show. */
+.trips {
+  margin-top: 14px;
+}
+.trips summary {
+  width: fit-content;
+  padding: 4px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.trips ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.trips li {
+  display: flex;
+  align-items: center;
+  border-top: 1px solid var(--border);
+}
+.trips button {
+  min-height: 44px;
+  border: 0;
+  background: none;
+}
+.trips .trip {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0;
+  text-align: left;
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.trips .trip:hover {
+  text-decoration: underline;
+}
+.trips .trip span {
+  display: inline-block;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.trips .icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+  color: var(--muted);
+}
+.trips .icon:hover {
+  color: var(--text);
+}
+.trips svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.trips .icon[aria-pressed="true"] {
+  color: var(--accent);
+}
+.trips .icon[aria-pressed="true"] svg {
+  fill: currentColor;
+}
+.trips p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 #status {
   min-height: 1.4em;
   margin: 14px 0 6px;

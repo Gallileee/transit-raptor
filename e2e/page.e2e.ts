@@ -131,7 +131,7 @@ test("an unknown stop is an error without suggestions, and the page keeps workin
 test("the step-free checkbox changes the journeys and is kept in the URL", async ({ page }) => {
   await page.goto(searchUrl({ from: "alpha", to: "charlie", time: "08:00", ...TUESDAY }));
   await expect(journeys(page).first().locator(".badge").first()).toHaveText("1"); // tram 1: not step-free
-  await page.getByLabel("step-free").check();
+  await page.getByRole("checkbox", { name: "step-free" }).check();
   await page.getByRole("button", { name: "Find journeys" }).click();
   await expect(status(page)).toContainText("1 step-free journey");
   expect(new URL(page.url()).searchParams.get("stepFree")).toBe("1");
@@ -140,7 +140,7 @@ test("the step-free checkbox changes the journeys and is kept in the URL", async
   await expect(badge).toHaveAttribute("title", "bus · step-free");
 
   await page.reload();
-  await expect(page.getByLabel("step-free")).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "step-free" })).toBeChecked();
   await expect(status(page)).toContainText("1 step-free journey");
 });
 
