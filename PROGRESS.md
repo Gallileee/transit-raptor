@@ -1,5 +1,21 @@
 # Progress log
 
+## 2026-12-27: less work per search
+
+Why: a profile of `/api/plan` on PID put 95% of the CPU in `Search.run`. A third of that was copying
+every stop's labels from round to round, for each departure in the window; next came binary searches
+that mostly found the trip already boarded.
+
+Done (raptor.ts): a round passes on only the stops this run improved; a trip is looked for only when the
+one before the boarded trip can still be caught.
+
+Verified: 1,500 random queries (plans and profiles, windows, step-free, skipped trips) and 120 API
+answers (by arrival, earlier/later, list) on PID, 22-23 Dec: identical to before. 413 unit tests, 108 e2e
+(Edge). 40 searches at once: 5.9 -> 3.4 s on a loaded laptop.
+
+Not done: page files and answers go out uncompressed and without an ETag (first load 73 kB, 24 kB with
+gzip; an answer 14-47 kB, 4-15 kB with gzip). Worth it once the server is not behind a proxy that does it.
+
 ## 2026-12-27 (scheduled run): delays stay current while the page is open
 
 Why: next step 2 of the entry below. Step 1 (`--reload`) was measured first and left: on PID it blocks

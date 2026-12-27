@@ -137,6 +137,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Shapes | 7,572 shapes, 3.28 M points, 1.1 s, 43 MB kept; 52,251 of 52,273 trips of a day fit their shape |
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
 | One query | 4.1 ms median (p90 6.5) for one departure; 5.5 ms median (p90 26) over a 60-minute window (rRAPTOR); 300 random queries, 16 Nov (were 9.3 and 11.7 before flat arrays and reused labels) |
+| Searching less, Dec 2026 | 60-minute windows between busy stations: 85 -> 46 ms median, random stops 26 -> 21 ms, old and new alternated on a loaded laptop (so slower than the row above); 94% fewer labels copied, 57% fewer binary searches; 22 Dec |
 | One query by arrival | 13.9 ms median (p90 28) for the last departure, 22 ms (p90 61) over a 60-minute window; forward searches in the same run 9.6 ms (p90 39); 300 random queries, 22 Dec |
 
 Compared with the official planner ([IDOS for PID](https://idos.cz/pid/spojeni/)) on Tuesday
