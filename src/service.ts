@@ -312,6 +312,12 @@ export interface PlanResponse {
   /** This server's clock (ISO 8601, UTC): what `left` is as of, and what to compare `leftAt` with. */
   answeredAt: string;
   /**
+   * When the delays of these journeys are worth asking for again (ISO 8601, UTC, by the same clock):
+   * soon while a ride of the next hour is still to come, else when the first one is within the
+   * hour. Null without live data, or when all have gone.
+   */
+  refreshAt: string | null;
+  /**
    * Rides live data said are cancelled, in the journeys first found: the journeys were planned
    * again without them (up to REPLANS times). Empty without live data.
    */
@@ -402,6 +408,10 @@ const LATE_LOOKBACK = 15 * 60;
 const JOURNEY_HORIZON = 60 * 60;
 /** ...or were due this long ago: a late one can still be caught. (Golemio keeps 30 minutes.) */
 const JOURNEY_LOOKBACK = 30 * 60;
+/** Delays are worth asking for again after this long (ms), as a departures board does... */
+const REFRESH_AFTER = 30_000;
+/** ...or after this many times as long as the answer took: a page left open costs little. */
+const REFRESH_SHARE = 20;
 /**
  * Searches again without the cancelled rides found, at most this many times: each new search
  * may board other trips, asked about in turn (their stops may not have been asked yet).
@@ -867,6 +877,7 @@ export class Planner {
     { date, at, zone, window, maxTransfers, steps }: { date: ServiceDate; at: number; zone: string; window: number; maxTransfers: number; steps: Record<Side, number> },
     signal: AbortSignal | undefined,
   ): Promise<PlanResponse> {
+    const started = performance.now();
     const loaded = await this.load(date);
     const from = resolve(loaded.index, request.from, "from");
     const to = resolve(loaded.index, request.to, "to");
@@ -969,6 +980,8 @@ export class Planner {
       journeys.push(fallback ? { ...json, fallback } : json);
       await slices.pause();
     }
+    const wait = Math.max(REFRESH_AFTER, REFRESH_SHARE * (performance.now() - started));
+    const refreshAt = this.realtime ? liveAgainAt(found, now, zone, answeredAt.getTime() + wait) : Infinity;
     return {
       from: from.name,
       to: to.name,
@@ -981,6 +994,7 @@ export class Planner {
       ends,
       live: state,
       answeredAt: answeredAt.toISOString(),
+      refreshAt: Number.isFinite(refreshAt) ? new Date(refreshAt).toISOString() : null,
       avoided,
       feed: loaded.info,
     };
@@ -1143,6 +1157,27 @@ function leftFrom(journey: Journey, now: number, live?: LiveDeparture): number {
   let leaves = ride.departure + (live?.delay ?? 0);
   if (live?.atStop && !live.canceled) leaves = Math.max(leaves, minute);
   return over(leaves - walk);
+}
+
+/**
+ * When live data may say something new about these journeys (ms since 1970), as known at `now`
+ * (seconds of the day asked about): `soon` if a ride they are asked about for is still to come,
+ * else when the first one will be asked about; Infinity when none will. See liveForJourneys.
+ */
+function liveAgainAt(found: readonly Found[], now: number, zone: string, soon: number): number {
+  let next = Infinity;
+  for (const { day, journey } of found) {
+    const here = now - day.offset;
+    const minute = Math.floor(here / 60) * 60;
+    for (const leg of journey.legs) {
+      if (leg.kind !== "ride" || leg.departure < here - JOURNEY_LOOKBACK) continue;
+      const delay = day.known.get(liveKey(leg.tripId, day.loaded.feed.stops[leg.from]!.id))?.delay ?? 0;
+      if (leg.departure + delay < minute) continue; // gone
+      const asked = leg.departure - JOURNEY_HORIZON;
+      next = Math.min(next, asked <= here ? soon : instantOf(day.date, asked, zone).getTime());
+    }
+  }
+  return next;
 }
 
 function resolve(index: StopIndex, text: string, field: string): { name: string; stops: number[] } {

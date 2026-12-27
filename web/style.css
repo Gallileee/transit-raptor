@@ -420,7 +420,15 @@ select:focus-visible,
   color: var(--muted);
 }
 
-.left {
+.as-of {
+  margin: 0 0 10px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.left,
+.cancelled {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -428,8 +436,13 @@ select:focus-visible,
   margin: 0 0 10px;
 }
 
-.left[hidden] {
+.left[hidden],
+.cancelled[hidden] {
   display: none;
+}
+
+.cancelled {
+  color: var(--error);
 }
 
 .legs {
