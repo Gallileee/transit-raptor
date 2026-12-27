@@ -132,4 +132,29 @@ describe("random networks", () => {
     expect(seen.far).toBeGreaterThan(200);
     expect(seen.journeys).toBeGreaterThan(1000);
   });
+
+  it("a search run for one departure after another returns only what each improves", () => {
+    const pick = random(2);
+    let improvements = 0;
+    for (let round = 0; round < 150; round++) {
+      const tt = network(pick);
+      const [from, to] = [pick(tt.feed.stops.length), pick(tt.feed.stops.length)];
+      if (from === to) continue;
+      const search = new Search(tt, { from: [from], to: [to], departAt: TEN, maxTransfers: MAX_TRANSFERS });
+      const best = Array.from({ length: MAX_TRANSFERS + 1 }, () => Infinity);
+      let walked = Infinity;
+      for (let at = TEN + 90 * 60; at >= TEN; at -= 10 * 60) {
+        walked = Math.min(walked, at + directWalk(tt, [from], [to]));
+        const expected: number[] = [];
+        reference(tt, from, to, at).forEach((arrival, k) => {
+          const known = Math.min(best[k]!, k > 0 ? best[k - 1]! : walked);
+          if (arrival < known) expected.push(arrival);
+          best[k] = Math.min(known, arrival);
+        });
+        expect(search.run(at).map((j) => j.arrival), `network ${round}, ${from} -> ${to} at ${at}`).toEqual(expected);
+        improvements += expected.length;
+      }
+    }
+    expect(improvements).toBeGreaterThan(200);
+  });
 });

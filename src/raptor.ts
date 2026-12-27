@@ -202,6 +202,10 @@ class Marks {
     this.list[this.size++] = stop;
   }
 
+  addAll(other: Marks): void {
+    for (let i = 0; i < other.size; i++) this.add(other.list[i]!);
+  }
+
   clear(): void {
     for (let i = 0; i < this.size; i++) this.has[this.list[i]!] = 0;
     this.size = 0;
@@ -234,6 +238,8 @@ export class Search {
   private readonly marked: Marks;
   /** The stops a vehicle of this round reached sooner than any before: where walks start. */
   private readonly ridden: Marks;
+  /** The stops any round of this run has improved: the only ones the rounds after it can learn from. */
+  private readonly improved: Marks;
   /** The patterns to scan this round, in the order first met, and from which position. */
   private readonly queue: Int32Array;
   private readonly queueFrom: Int32Array;
@@ -249,6 +255,7 @@ export class Search {
     this.flat = flat(tt);
     this.marked = new Marks(n);
     this.ridden = new Marks(n);
+    this.improved = new Marks(n);
     this.queue = new Int32Array(tt.patterns.length);
     this.queueFrom = new Int32Array(tt.patterns.length).fill(-1);
   }
@@ -265,11 +272,11 @@ export class Search {
   run(departAt: number): Journey[] {
     const { tt, query, rounds, targets } = this;
     if (query.from.length === 0 || targets.size === 0 || query.from.some((s) => targets.has(s))) return [];
-    const n = tt.feed.stops.length;
     const { patternStart, pattern: stopPattern, position: stopPosition, walkStart, walkTo, walkSeconds } = this.flat;
     const { queue, queueFrom } = this;
-    const { marked, ridden } = this;
+    const { marked, ridden, improved } = this;
     marked.clear();
+    improved.clear();
 
     // Round 0: being at the origin, and walking from there.
     const start = rounds[0]!;
@@ -293,18 +300,14 @@ export class Search {
       }
     }
 
+    improved.addAll(marked);
+
     const improvedRounds: number[] = [];
-    for (let k = 1; k < rounds.length && marked.size > 0; k++) {
+    let k = 1;
+    for (; k < rounds.length && marked.size > 0; k++) {
       const previous = rounds[k - 1]!;
       const current = rounds[k]!;
-      // With k vehicles one is never later than with k - 1.
-      for (let p = 0; p < n; p++) {
-        if (previous.arrival[p]! < current.arrival[p]!) {
-          current.arrival[p] = previous.arrival[p]!;
-          current.kind[p] = NONE;
-        }
-        if (previous.soonestRide[p]! < current.soonestRide[p]!) current.soonestRide[p] = previous.soonestRide[p]!;
-      }
+      this.passOn(previous, current);
       const targetBefore = this.bestTarget(current);
 
       // 1. Each pattern serving an improved stop, from its first such stop.
@@ -352,9 +355,10 @@ export class Search {
               }
             }
           }
-          // Could an earlier trip be caught here, having arrived in the previous round?
+          // Could an earlier trip be caught here, having arrived in the previous round? Not if the
+          // one just before has left: trips don't overtake, so the search for it can be spared.
           const ready = previous.arrival[stop]!;
-          if (pattern.canBoard[i] && ready < Infinity && (trip < 0 || ready <= departure(pattern, trip, i))) {
+          if (pattern.canBoard[i] && ready < Infinity && (trip < 0 || (trip > 0 && ready <= departure(pattern, trip - 1, i)))) {
             const earlier = this.catchable(p, i, ready);
             if (earlier >= 0 && (trip < 0 || earlier < trip)) {
               trip = earlier;
@@ -380,10 +384,30 @@ export class Search {
           }
         }
       }
+      improved.addAll(marked);
+      improved.addAll(ridden);
       if (this.bestTarget(current) < targetBefore) improvedRounds.push(k);
     }
+    // The rounds not needed this time learn of it too: the next run only passes on its own.
+    for (; k < rounds.length; k++) this.passOn(rounds[k - 1]!, rounds[k]!);
 
     return improvedRounds.map((k) => reconstruct(tt, rounds, k, this.bestTargetStop(rounds[k]!)));
+  }
+
+  /**
+   * With one vehicle more one is never later. That held for every stop before this run, so only
+   * the stops it improved need a look, not all of the feed's.
+   */
+  private passOn(previous: Labels, current: Labels): void {
+    const { list, size } = this.improved;
+    for (let i = 0; i < size; i++) {
+      const s = list[i]!;
+      if (previous.arrival[s]! < current.arrival[s]!) {
+        current.arrival[s] = previous.arrival[s]!;
+        current.kind[s] = NONE;
+      }
+      if (previous.soonestRide[s]! < current.soonestRide[s]!) current.soonestRide[s] = previous.soonestRide[s]!;
+    }
   }
 
   /** Done: its labels go to the next search on this timetable (run no more after this). */
