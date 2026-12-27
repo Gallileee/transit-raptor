@@ -61,10 +61,10 @@ describe("refreshAt", () => {
   });
 
   it("knows the day of a journey added from the next one", async () => {
-    // Late in the evening, whose own journeys have gone: the first of the 11th is within the hour at `opens`.
-    const planner = new Planner(MINI, () => at(20, 0));
+    // The evening's own journeys have gone (the last at 23:55): the next is of the 11th.
+    const planner = new Planner(MINI, () => at(23, 57));
     planner.realtime = { departures: () => Promise.resolve(new Map()) };
-    const answer = await planner.plan({ from: "alpha", to: "delta", date: "2026-11-10", time: "20:00", window: 0, later: 5 });
+    const answer = await planner.plan({ from: "alpha", to: "delta", date: "2026-11-10", time: "23:57", window: 0, later: 1 });
     const rides = answer.journeys.flatMap((j) => (j.left ? [] : [Date.parse(j.leftAt)]));
     expect(answer.journeys.some((j) => j.departure.endsWith("(+1)"))).toBe(true);
     // leftAt is the end of the minute it leaves in.

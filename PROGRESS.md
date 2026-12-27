@@ -1,5 +1,26 @@
 # Progress log
 
+## 2026-12-27 (scheduled run): delays stay current while the page is open
+
+Why: next step 2 of the entry below. Step 1 (`--reload`) was measured first and left: on PID it blocks
+the server for 158 ms at most, once a day, and a worker thread's result copied back still 113 ms.
+
+Done (plan: docs/plans/2026-12-27-live-while-open.md):
+- service.ts `refreshAt`: when the delays are worth asking for again; a page costs the server at most a
+  twentieth of its time.
+- app.js: `refresh` asks then, too; "Delays as of 08:02:12."; a ride cancelled since is marked, with
+  "Show other journeys"; an open popup and the focus stay.
+
+Verified: typecheck; 412 unit tests; build; 108 e2e (Edge). On the PID feed as of 22 Dec with a stand-in
+Golemio, Anděl to Letiště: delays changed 30 s apart on the open page, and bus 191 at 08:17, cancelled
+meanwhile, was marked at the next question. 1440 and 375 px: no overflow, no console errors.
+
+Not verified: with Golemio itself.
+
+Next steps:
+1. On a phone the line about a cancelled ride can be above what is in view: say it on the way too.
+2. Another feed with untimed stops, to try `interpolateTimes` on real gaps (needs the owner's approval).
+
 ## 2026-12-24: a page left open, a new date in slices, your trips
 
 Why: next step 2 of the entry below, the README's limitation about a new date, and asking for the
