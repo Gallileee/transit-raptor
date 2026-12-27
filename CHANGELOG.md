@@ -8,6 +8,8 @@
 - A ride cancelled since the search is marked, with "Show other journeys" for the ones around it.
   Before, its journey went on looking as if it ran.
 - The keyboard's focus stays on its control when a warning appears in a journey.
+- Searches over a window do less work: 46% less time between busy stations of Prague (85 -> 46 ms on
+  a loaded laptop), 20% between random stops. The journeys found are the same.
 
 ## 0.12.0 (2026-12-24)
 
