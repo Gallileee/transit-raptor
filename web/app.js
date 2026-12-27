@@ -414,8 +414,10 @@ let refreshAt = NaN;
 /** The question refresh waits for, if any. */
 let refreshing;
 const REFRESH_TIMEOUT = 15_000;
-/** After a refresh without an answer, the next one (ms). */
+/** After a refresh without an answer, the next one (ms): twice as long after each in a row, as the server may be busy. */
 const RETRY_AFTER = 30_000;
+const LONGEST_RETRY = 120_000;
+let retryAfter = RETRY_AFTER;
 
 /** Stops waiting for it: it is about journeys no longer shown. */
 function dropRefresh() {
@@ -460,17 +462,22 @@ async function refresh() {
   if (answer) {
     setServerClock(answer);
     refreshAt = Date.parse(answer.refreshAt);
+    retryAfter = RETRY_AFTER;
     const known = new Map(answer.journeys.map((j) => [identity(j), j]));
     const cancelled = new Map((answer.avoided ?? []).map((a) => [rideName(a), a]));
-    update(journeys.map((j) => known.get(identity(j)) ?? gone(withoutLive(j, cancelled))));
-    showCancelled([...cancelled.values()].filter((a) => journeys.some((j) => j.legs.some((l) => l.canceled && rideName(l) === rideName(a)))));
+    // Without live data the answer knows of no cancelled rides: the ones known stay so.
+    const blind = answer.live === "error" || answer.live === "limited";
+    const stays = (j) => blind && j.legs.some((l) => l.canceled);
+    update(journeys.map((j) => (stays(j) ? gone(j) : (known.get(identity(j)) ?? gone(withoutLive(j, cancelled))))));
+    if (!blind) showCancelled([...cancelled.values()].filter((a) => journeys.some((j) => j.legs.some((l) => l.canceled && rideName(l) === rideName(a)))));
     if (answer.live !== live) {
       // Said when it changes; not over what the status says by now of something else.
       if (status.textContent === summary + (LIVE[live] ?? "")) setStatus(summary + (LIVE[answer.live] ?? ""));
       live = answer.live;
     }
   } else {
-    if (!Number.isNaN(refreshAt)) refreshAt = serverNow() + RETRY_AFTER;
+    if (!Number.isNaN(refreshAt)) refreshAt = serverNow() + retryAfter;
+    retryAfter = Math.min(retryAfter * 2, LONGEST_RETRY);
     update(journeys.map(gone));
   }
   showAsOf(!answer);
@@ -534,10 +541,9 @@ function update(next) {
     item.ariaSelected = old.ariaSelected;
     const open = new Set([...old.querySelectorAll("details[open]")].map((d) => d.dataset.key));
     for (const details of item.querySelectorAll("details")) details.open = open.has(details.dataset.key);
-    const focusable = (node) => [node, ...node.querySelectorAll("a, button, summary")];
-    const focused = focusable(old).indexOf(document.activeElement);
+    const focus = sameControl(old, item, document.activeElement);
     old.replaceWith(item);
-    if (focused >= 0) (focusable(item)[focused] ?? item).focus({ preventScroll: true });
+    focus?.focus({ preventScroll: true });
   });
   showLeft();
   const selected = [...results.children].findIndex((item) => item.ariaSelected === "true");
@@ -545,6 +551,16 @@ function update(next) {
   showUrl(selected); // the suggested one may be another now
   const drawnFrom = ({ legs, fallback }) => JSON.stringify([legs, fallback]);
   if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) keepingPopup(() => draw(next[selected], { fit: false }));
+}
+
+/**
+ * The control of a journey's new item that `active` is in the old one: by its kind and text, as a
+ * warning come or gone moves the others. The item itself when it is gone; undefined if `active` isn't in it.
+ */
+function sameControl(old, item, active) {
+  if (!old.contains(active)) return undefined;
+  const alike = (node) => [...node.querySelectorAll(active.tagName)].filter((c) => c.textContent === active.textContent);
+  return (active !== old && alike(item)[alike(old).indexOf(active)]) || item;
 }
 
 /** Draws the map anew with the popup that is open, if any, open again at the same stop. */

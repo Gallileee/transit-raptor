@@ -9,7 +9,7 @@ const search = searchUrl({ from: "alpha", to: "delta", date: "2026-11-10", time:
 const options = (page: Page) => page.locator("#results").getByRole("option");
 const asOf = (page: Page) => page.locator("#as-of");
 
-/** Answers as if it were 07:58; the nth one (from 0) is changed, and asks to be asked again in 1.2 s until `last`. */
+/** Answers as if it were 07:58; the nth one (from 0) is changed, and asks to be asked again in 2.5 s until `last`. */
 async function live(page: Page, change: (body: any, n: number) => void, last = 1) {
   let asked = 0;
   await page.route("**/api/plan?*", async (route) => {
@@ -20,7 +20,7 @@ async function live(page: Page, change: (body: any, n: number) => void, last = 1
     body.live = "on";
     body.feed.timeZone = "Europe/Prague";
     body.answeredAt = new Date(now).toISOString();
-    body.refreshAt = n < last ? new Date(now + 1200).toISOString() : null;
+    body.refreshAt = n < last ? new Date(now + 2500).toISOString() : null;
     for (const journey of body.journeys) {
       journey.left = false;
       journey.leftAt = new Date(now + 3_600_000).toISOString();
@@ -52,7 +52,7 @@ test("a delay changes in its place, and what is selected, open and focused stays
   await expect(first).toHaveAttribute("aria-selected", "true");
   await expect(first.locator("details")).toHaveAttribute("open");
   await expect(first.locator("summary")).toBeFocused();
-  await page.waitForTimeout(1500);
+  await page.waitForTimeout(2800);
   expect(asked()).toBe(2); // refreshAt was null
 });
 
@@ -98,6 +98,40 @@ test("a ride that runs after all isn't cancelled any more", async ({ page }) => 
   await expect(page.locator("#cancelled")).toBeHidden();
 });
 
+test("a cancelled ride stays cancelled while the source doesn't answer", async ({ page }) => {
+  const asked = await live(page, (body, n) => {
+    if (n === 1) without300(body);
+    if (n === 2) body.live = "error"; // planned on the timetable again: bus 300 is back in the answer
+  }, 2);
+  await page.goto(search);
+  await expect(options(page).nth(0)).toContainText("is canceled");
+  await expect(page.getByRole("status")).toContainText("live delays unavailable");
+  expect(asked()).toBe(3);
+  await expect(options(page).nth(0)).toContainText("bus 300 at 08:05 is canceled");
+  await expect(page.locator("#cancelled")).toContainText("bus 300 at 08:05 from Alpha");
+});
+
+test("waits longer after each failure in a row", async ({ page }) => {
+  await page.clock.install();
+  const asked = await live(page, (body, n) => n > 0 && (body.status = 400));
+  await page.goto(search);
+  await expect(options(page)).toHaveCount(2);
+  for (const [seconds, times] of [[3, 2], [32, 3], [32, 3], [32, 4]] as const) {
+    await page.clock.runFor(seconds * 1000);
+    await page.waitForTimeout(400); // for the answer, and for a question too many
+    expect(asked()).toBe(times);
+  }
+});
+
+test("the focus stays on its control when a warning appears before it", async ({ page }) => {
+  await live(page, (body, n) => n > 0 && without300(body));
+  await page.goto(search);
+  const first = options(page).nth(0);
+  await first.locator("summary").focus();
+  await expect(first.getByRole("button", { name: "Show stop on map" })).toBeVisible();
+  await expect(first.locator("summary")).toBeFocused();
+});
+
 test("says so when the delays can't be refreshed, keeps them, and tries again", async ({ page }) => {
   await page.clock.install();
   const asked = await live(page, (body, n) => {
@@ -107,7 +141,7 @@ test("says so when the delays can't be refreshed, keeps them, and tries again", 
   await page.goto(search);
   const delay = options(page).nth(0).locator(".delay");
   await expect(delay).toHaveText("+2 min");
-  await page.clock.runFor(2000);
+  await page.clock.runFor(3000);
   await expect(asOf(page)).toHaveText("Delays as of 07:58:20. They can't be updated now, trying again.");
   await expect(delay).toHaveText("+2 min");
   await page.clock.runFor(20_000);
@@ -140,7 +174,7 @@ test("a page in the background asks once it is looked at", async ({ page }) => {
   await page.goto(search);
   await expect(options(page)).toHaveCount(2);
   await look(true);
-  await page.waitForTimeout(2000);
+  await page.waitForTimeout(3200);
   expect(asked()).toBe(1);
   await look(false);
   await expect(options(page).nth(0).locator(".delay")).toHaveText("+4 min");

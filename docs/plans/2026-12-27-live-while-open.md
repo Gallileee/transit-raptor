@@ -18,12 +18,14 @@ again only when a journey should have left. That is the wrong answer at the mome
    which rides have live data: 30 s from now while a ride shown leaves within the hour or is late
    and still to come; else when the first ride comes within the hour; null without live data or
    when all have gone. An answer that took long to make is asked for again after 20 times as long, so one page
-   costs the server at most a twentieth of its time.
+   costs the server at most a twentieth of its time. Without an answer the page waits 30 s, then twice as
+   long each time, up to 2 minutes.
 2. **The list isn't searched anew under the reader**, as before: only what changed is redrawn. A popup
    open on the map stays open.
 3. **A ride cancelled since** is planned around by the server, so its journey is missing from the new
    answer. Without care the page would go on showing it as if it ran. It is marked cancelled, a line above the
    list says so, and a button shows the new journeys: the person decides when the list changes.
+   It stays marked while the source fails: that answer knows of no cancelled rides.
 4. **How old the delays are is said** ("Delays as of 08:03:20"), also when the server can't be reached. Not in
    the status line, which screen readers read out at each change.
 

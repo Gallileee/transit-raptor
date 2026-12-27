@@ -313,7 +313,7 @@ export interface PlanResponse {
   answeredAt: string;
   /**
    * When the delays of these journeys are worth asking for again (ISO 8601, UTC, by the same clock):
-   * soon while a ride of the next hour is still to come, else when the first one is within the
+   * soon while a ride of the next hour (a cancelled one too) is still to come, else when the first one is within the
    * hour. Null without live data, or when all have gone.
    */
   refreshAt: string | null;
@@ -915,6 +915,8 @@ export class Planner {
     let found: Found[];
     let ends: PlanResponse["ends"];
     let state: PlanResponse["live"];
+    /** The journeys planned around since: their cancelled rides may run after all. */
+    const dropped: Found[] = [];
     for (let round = 0; ; round++) {
       const search = { ...query, window: window * 60, skip: asked.skip };
       const first = await slices.finish(
@@ -961,6 +963,7 @@ export class Planner {
         }
       }
       if (cancelled === 0) break;
+      dropped.push(...found);
     }
     const answeredAt = this.now();
     const now = serviceSeconds(answeredAt, date, zone);
@@ -981,7 +984,7 @@ export class Planner {
       await slices.pause();
     }
     const wait = Math.max(REFRESH_AFTER, REFRESH_SHARE * (performance.now() - started));
-    const refreshAt = this.realtime ? liveAgainAt(found, now, zone, answeredAt.getTime() + wait) : Infinity;
+    const refreshAt = this.realtime ? liveAgainAt([...found, ...dropped], now, zone, answeredAt.getTime() + wait) : Infinity;
     return {
       from: from.name,
       to: to.name,

@@ -54,6 +54,42 @@ describe("refreshAt", () => {
     expect(await refreshAt(at(8, 11), { [liveKey("L3express", "A")]: 300 })).toBeNull();
   });
 
+  it("doesn't go on for one due over half an hour ago, which isn't asked about", async () => {
+    const bus = { [liveKey("L3express", "A")]: 3600 };
+    expect(await refreshAt(at(8, 35), bus)).toBe(iso(8, 35, 30));
+    expect(await refreshAt(at(8, 36), bus)).toBeNull();
+  });
+
+  it("knows the day of a journey added from the next one", async () => {
+    // Late in the evening, whose own journeys have gone: the first of the 11th is within the hour at `opens`.
+    const planner = new Planner(MINI, () => at(20, 0));
+    planner.realtime = { departures: () => Promise.resolve(new Map()) };
+    const answer = await planner.plan({ from: "alpha", to: "delta", date: "2026-11-10", time: "20:00", window: 0, later: 5 });
+    const rides = answer.journeys.flatMap((j) => (j.left ? [] : [Date.parse(j.leftAt)]));
+    expect(answer.journeys.some((j) => j.departure.endsWith("(+1)"))).toBe(true);
+    // leftAt is the end of the minute it leaves in.
+    expect(Date.parse(answer.refreshAt!)).toBe(Math.min(...rides) - 60_000 - 3_600_000);
+  });
+
+  it("is later after an answer that took long", async () => {
+    const planner = new Planner(MINI, () => at(7, 58));
+    planner.realtime = { departures: () => new Promise((resolve) => setTimeout(() => resolve(new Map()), 1600)) };
+    const answer = await planner.plan({ from: "alpha", to: "delta", date: "2026-11-10", time: "08:00", window: 0 });
+    expect(Date.parse(answer.refreshAt!) - at(7, 58).getTime()).toBeGreaterThan(31_000);
+  });
+
+  it("goes on for a cancelled ride, which may run after all, when there is no journey around it", async () => {
+    const planner = new Planner(MINI, () => at(23, 50));
+    const { feed } = await planner.load({ year: 2026, month: 11, day: 10 });
+    const known = new Map<string, LiveDeparture>();
+    for (const trip of feed.trips) for (const s of trip.stops) known.set(liveKey(trip.id, feed.stops[s]!.id), { delay: null, canceled: true, atStop: false, platform: null });
+    planner.realtime = { departures: () => Promise.resolve(known) };
+    const answer = await planner.plan({ from: "alpha", to: "delta", date: "2026-11-10", time: "23:50", window: 0 });
+    expect(answer.avoided.map((a) => a.departure)).toContain("23:55"); // the day's last one
+    expect(answer.journeys).toEqual([]);
+    expect(answer.refreshAt).toBe(iso(23, 50, 30));
+  });
+
   it("is null when there are no journeys", async () => {
     expect(await refreshAt(at(7, 58), {}, { time: "23:59" })).toBeNull();
   });
