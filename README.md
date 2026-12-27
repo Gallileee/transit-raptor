@@ -260,6 +260,9 @@ keeps the three most recently used dates in memory, and serves:
   Each journey's `left` is true when it can't be caught any more: the minute it leaves in is over,
   with the live delay of its first vehicle where that is known. `leftAt` is the instant from which
   that is so, by the server's clock, which `answeredAt` gives (both ISO 8601, UTC).
+  `refreshAt`, by the same clock, is when the delays are worth asking for again: 30 s later (or 20
+  times what the answer took) while a ride of the next hour is still to come, else when the first
+  one is within the hour; null without live data or when all have gone.
   `earlier=N` and `later=N` (0 to 10) add N steps of three journeys before and after the ones the
   search finds, up to the end of the service day before or after and never beyond the feed's
   dates. Times stay in terms of `date` ("23:55 (-1)"). An added journey has `added` ("earlier" or
@@ -326,7 +329,13 @@ Journeys get them too: every ride leaving within the next hour, or due in the la
 on ("+3 min" under its time; one question to Golemio for all those stops, asked in pages of
 100, the most Golemio answers at once, up to 5), a cancelled ride says
 so, and a change is marked as at risk when the vehicle before, taken to stay as late as it is
-now, arrives after the next one leaves (as late as that one is), walk included. The
+now, arrives after the next one leaves (as late as that one is), walk included. While the page is open it
+asks again (`refreshAt`), changes only what is new about the journeys shown, and says how old the
+delays are. A ride cancelled since the search is marked, with a button for the journeys around it:
+
+![A bus cancelled since the search: marked in the list and faded on the map, with a button for other journeys](docs/live-while-open.jpg)
+
+The
 journeys are planned on the timetable, then around the rides live data say are cancelled: the
 search runs again without those trips (up to twice more, asking about the new journeys' rides
 too), and the page says which it went around ("Planned around a cancelled trip: metro B at
@@ -421,7 +430,8 @@ fallbacks, given to the page by rewriting `/api/plan`'s answer; the way on drawn
 the journey, a cancelled ride faded, "Show on map" zooming to the way on, the warning ring at
 the change at risk (its tooltip, popup on a phone, drawn last), "Show stop on map" (zoom read
 from Leaflet's proxy element, keyboard, phone scroll, reduced motion, a zoom animation in
-progress). `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
+progress). `e2e/live-while-open.e2e.ts`: delays that change while the page is open, a ride cancelled
+since and running after all, a server or a source that stops answering. `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
 instead", a journey that leaves (or turns out to be late) while the page is open, and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
 timetable's end, with a failed and an overtaken request. `e2e/trips.e2e.ts`: "Your trips", by
 keyboard too. `e2e/install.e2e.ts`: the browser's own
@@ -473,8 +483,8 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   30 journeys each way; each press asks for the whole list again, so the tenth takes longer than
   the first. A journey that sets off before midnight is planned without the next date's own
   morning trips.
-- While the page is open, a journey is asked about again only when it should have left (and when
-  the page is next looked at, if it is in the background): delays in between aren't shown. Without live
+- While the page is open, delays are at most about 30 s old (older after a search that took over 1.5 s;
+  a page in the background asks when it is next looked at). Without live
   data (and on the command line, whose `plan` never asks for them) it goes by the timetable, so a
   late vehicle may still be there; with them, one more than 30 minutes late counts as gone.
 - Footpaths aren't chained (one walk between two vehicles). The paper assumes that a walk after a

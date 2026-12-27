@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Delays stay current while the page is open: it asks again about every 30 s while a ride shown is
+  still to come, changes them in place and says how old they are. Before, they were as of the search until
+  a journey should have left. In the API: `refreshAt`.
+- A ride cancelled since the search is marked, with "Show other journeys" for the ones around it.
+  Before, its journey went on looking as if it ran.
+- The keyboard's focus stays on its control when a warning appears in a journey.
+
 ## 0.12.0 (2026-12-24)
 
 The page keeps up with the clock, and a busy server keeps answering.

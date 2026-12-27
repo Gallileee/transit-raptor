@@ -83,12 +83,18 @@
         </svg>
 
         <p id="status" role="status" aria-live="polite" tabindex="-1"></p>
+        <p id="as-of" class="as-of" hidden></p>
         <p id="notice" class="notice" hidden></p>
         <p id="avoided" class="avoided" hidden></p>
         <p id="walk" class="walk-note" hidden></p>
         <p id="left" class="left" hidden>
           <span></span> <button type="button" id="leave-now">Leave now instead</button>
         </p>
+        <div aria-live="polite">
+          <p id="cancelled" class="cancelled" hidden>
+            <span></span> <button type="button" id="replan">Show other journeys</button>
+          </p>
+        </div>
         <div id="suggestions" class="suggestions" hidden></div>
         <ol id="results" class="results"></ol>
         <div id="more" class="more" role="group" aria-label="More journeys" hidden>

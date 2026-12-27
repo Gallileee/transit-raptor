@@ -200,6 +200,8 @@ async function search(steps = {}, chosen = "") {
   $("notice").hidden = true;
   $("avoided").hidden = true;
   $("left").hidden = true;
+  $("as-of").hidden = true;
+  $("cancelled").hidden = true;
   $("more").hidden = true;
   $("walk").hidden = true;
   suggestionsBox.hidden = true;
@@ -283,12 +285,19 @@ function serverNow() {
 }
 const due = (journey) => !journey.left && Date.parse(journey.leftAt) <= serverNow();
 
+/** What the status says of the live delays, after the search itself. */
+const LIVE = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" };
+/** The status of the search shown, without that; and what the last answer said of them. */
+let summary = "";
+let live = "off";
+
 /** Shows an answer: the list and what is said about it, but selects none of the journeys. */
 function show({ body, ms }, added = "") {
   journeys = body.journeys;
   setServerClock(body);
+  refreshAt = Date.parse(body.refreshAt);
   dropRefresh();
-  watchLeft();
+  watch();
   stepFree = body.stepFree;
   searchDate = body.date;
   destination = body.to;
@@ -299,6 +308,9 @@ function show({ body, ms }, added = "") {
   showMore(body.ends, body.walk);
   results.replaceChildren(...journeys.map(journeyItem));
   $("left").hidden = true;
+  $("cancelled").hidden = true;
+  live = body.live;
+  showAsOf();
   $("walk").hidden = !body.walk || journeys.length === 0;
   $("walk").textContent = body.walk ? `On foot it is about ${body.walk.minutes} min. Only journeys faster than that are listed.` : "";
   const by = deadline ? `arriving by ${deadline}` : "";
@@ -314,10 +326,10 @@ function show({ body, ms }, added = "") {
   showNotice(body.date);
   showLeft();
   const kind = stepFree ? " step-free" : "";
-  const live = { on: " · live delays from PID", error: " · live delays unavailable", limited: " · live delays paused (too many requests to PID)" }[body.live] ?? "";
   const miss = journeys.filter((j) => j.missesDeadline).length;
   const missing = miss > 0 ? `, ${miss} of them later than that` : "";
-  setStatus(`${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""}${missing}${added} (${ms} ms)${live}`);
+  summary = `${body.from} → ${body.to}, ${body.date}${by && `, ${by}`}: ${journeys.length}${kind} journey${journeys.length > 1 ? "s" : ""}${missing}${added} (${ms} ms)`;
+  setStatus(summary + (LIVE[live] ?? ""));
 }
 
 // --- earlier and later ----------------------------------------------------------------------
@@ -396,10 +408,16 @@ function showLeft() {
 
 // --- while the page stays open --------------------------------------------------------------
 
-let leftTimer;
-/** The question refreshLeft waits for, if any. */
+let watchTimer;
+/** When to ask for the delays again, by the server's clock (ms); NaN when there is nothing to ask for. */
+let refreshAt = NaN;
+/** The question refresh waits for, if any. */
 let refreshing;
 const REFRESH_TIMEOUT = 15_000;
+/** After a refresh without an answer, the next one (ms): twice as long after each in a row, as the server may be busy. */
+const RETRY_AFTER = 30_000;
+const LONGEST_RETRY = 120_000;
+let retryAfter = RETRY_AFTER;
 
 /** Stops waiting for it: it is about journeys no longer shown. */
 function dropRefresh() {
@@ -407,24 +425,26 @@ function dropRefresh() {
   refreshing = undefined;
 }
 
-/** Waits for the next of the journeys shown to leave. */
-function watchLeft() {
-  clearTimeout(leftTimer);
+/** Waits for the next of the journeys shown to leave, or for their delays to be worth asking for. */
+function watch() {
+  clearTimeout(watchTimer);
   const times = journeys.filter((j) => !j.left).map((j) => Date.parse(j.leftAt));
+  if (!Number.isNaN(refreshAt)) times.push(refreshAt);
   if (times.length === 0) return;
   const wait = Math.min(...times) - serverNow();
   // Looks at the clock every minute: a timer stands still while the device sleeps.
-  leftTimer = setTimeout(refreshLeft, Math.min(Math.max(wait, 1000), 60_000));
+  watchTimer = setTimeout(refresh, Math.min(Math.max(wait, 1000), 60_000));
 }
 
 /**
- * When a journey should have left, asks the server again: its vehicle may be late by now. The list
- * stays as it is, only what changed about its journeys is shown. Without an answer they leave by
- * what was known. A page in the background waits until it is looked at.
+ * Asks the server again when it said the delays may be others (`refreshAt`), or when a journey should
+ * have left: its vehicle may be late by now. The list stays as it is, only what changed about its
+ * journeys is shown. Without an answer they leave by what was known. A page in the background waits
+ * until it is looked at.
  */
-async function refreshLeft() {
+async function refresh() {
   if (refreshing || document.hidden) return;
-  if (!journeys.some(due)) return watchLeft();
+  if (!journeys.some(due) && !(refreshAt <= serverNow())) return watch();
   const shownNow = journeys;
   const mine = (refreshing = new AbortController());
   const timeout = setTimeout(() => mine.abort(), REFRESH_TIMEOUT);
@@ -438,13 +458,75 @@ async function refreshLeft() {
   clearTimeout(timeout);
   if (journeys !== shownNow) return; // another search since: it watches its own
   refreshing = undefined;
-  if (answer) setServerClock(answer);
-  const known = new Map(answer?.journeys.map((j) => [identity(j), j]));
-  update(journeys.map((j) => known.get(identity(j)) ?? (due(j) ? { ...j, left: true } : j)));
-  watchLeft();
+  const gone = (j) => (due(j) ? { ...j, left: true } : j);
+  if (answer) {
+    setServerClock(answer);
+    refreshAt = Date.parse(answer.refreshAt);
+    retryAfter = RETRY_AFTER;
+    const known = new Map(answer.journeys.map((j) => [identity(j), j]));
+    const cancelled = new Map((answer.avoided ?? []).map((a) => [rideName(a), a]));
+    // Without live data the answer knows of no cancelled rides: the ones known stay so.
+    const blind = answer.live === "error" || answer.live === "limited";
+    const stays = (j) => blind && j.legs.some((l) => l.canceled);
+    update(journeys.map((j) => (stays(j) ? gone(j) : (known.get(identity(j)) ?? gone(withoutLive(j, cancelled))))));
+    if (!blind) showCancelled([...cancelled.values()].filter((a) => journeys.some((j) => j.legs.some((l) => l.canceled && rideName(l) === rideName(a)))));
+    if (answer.live !== live) {
+      // Said when it changes; not over what the status says by now of something else.
+      if (status.textContent === summary + (LIVE[live] ?? "")) setStatus(summary + (LIVE[answer.live] ?? ""));
+      live = answer.live;
+    }
+  } else {
+    if (!Number.isNaN(refreshAt)) refreshAt = serverNow() + retryAfter;
+    retryAfter = Math.min(retryAfter * 2, LONGEST_RETRY);
+    update(journeys.map(gone));
+  }
+  showAsOf(!answer);
+  watch();
 }
 
-document.addEventListener("visibilitychange", refreshLeft);
+document.addEventListener("visibilitychange", refresh);
+
+/** A ride of a journey, or one the server planned around: the same one in both. */
+const rideName = (ride) => JSON.stringify([ride.mode, ride.line, ride.headsign, ride.from.name, ride.departure]);
+
+/**
+ * A journey shown that isn't in the new answer: the server plans around cancelled rides, so one of
+ * its own may be. What was known live of the others is no longer.
+ */
+function withoutLive({ fallback, ...journey }, cancelled) {
+  const legs = journey.legs.map((leg) =>
+    leg.kind === "ride" ? { ...leg, delay: null, changeAtRisk: false, canceled: cancelled.has(rideName(leg)) } : leg,
+  );
+  return { ...journey, legs };
+}
+
+/** Rides of the journeys shown that were cancelled since the search, with a button for the others. */
+function showCancelled(rides) {
+  const text = rides.length > 0 ? `Cancelled since you searched: ${rideList(rides)}.` : "";
+  const line = $("cancelled").firstElementChild;
+  if (line.textContent !== text) line.textContent = text; // read out once, not at every refresh
+  $("cancelled").hidden = rides.length === 0;
+}
+
+/** The search shown, asked again: the journeys the server finds now, in place of those shown. */
+$("replan").addEventListener("click", async () => {
+  setStatus("Searching…");
+  status.focus(); // the button goes
+  const answer = await ask(withSteps(shown.query, shown));
+  if (!answer) return;
+  show(answer);
+  if (journeys.length > 0) select(suggested());
+  else drawn.clearLayers();
+});
+
+/** How old the delays shown are, to the second; `stuck` when the last try to refresh them failed. */
+function showAsOf(stuck = false) {
+  $("as-of").hidden = live !== "on" || journeys.length === 0;
+  if (stuck) return void ($("as-of").textContent = `${asOf}. They can't be updated now, trying again.`);
+  asOf = `Delays as of ${new Date(answered.server).toLocaleTimeString("en-GB", { timeZone: zoneOrDevice(feed?.timeZone) })}`;
+  $("as-of").textContent = `${asOf}.`;
+}
+let asOf = "";
 
 /** Puts what is new about the journeys shown in their places; what is selected, open and focused stays so. */
 function update(next) {
@@ -459,18 +541,43 @@ function update(next) {
     item.ariaSelected = old.ariaSelected;
     const open = new Set([...old.querySelectorAll("details[open]")].map((d) => d.dataset.key));
     for (const details of item.querySelectorAll("details")) details.open = open.has(details.dataset.key);
-    const focusable = (node) => [node, ...node.querySelectorAll("a, button, summary")];
-    const focused = focusable(old).indexOf(document.activeElement);
+    const focus = sameControl(old, item, document.activeElement);
     old.replaceWith(item);
-    if (focused >= 0) (focusable(item)[focused] ?? item).focus({ preventScroll: true });
+    focus?.focus({ preventScroll: true });
   });
   showLeft();
   const selected = [...results.children].findIndex((item) => item.ariaSelected === "true");
   if (selected < 0) return;
   showUrl(selected); // the suggested one may be another now
   const drawnFrom = ({ legs, fallback }) => JSON.stringify([legs, fallback]);
-  if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) draw(next[selected], { fit: false });
+  if (drawnFrom(before[selected]) !== drawnFrom(next[selected])) keepingPopup(() => draw(next[selected], { fit: false }));
 }
+
+/**
+ * The control of a journey's new item that `active` is in the old one: by its kind and text, as a
+ * warning come or gone moves the others. The item itself when it is gone; undefined if `active` isn't in it.
+ */
+function sameControl(old, item, active) {
+  if (!old.contains(active)) return undefined;
+  const alike = (node) => [...node.querySelectorAll(active.tagName)].filter((c) => c.textContent === active.textContent);
+  return (active !== old && alike(item)[alike(old).indexOf(active)]) || item;
+}
+
+/** Draws the map anew with the popup that is open, if any, open again at the same stop. */
+function keepingPopup(redraw) {
+  const at = popupAt;
+  redraw();
+  if (!at) return;
+  // The last one is the one on top: a red ring lies over the stop's dot.
+  const same = drawn.getLayers().filter((l) => l.getPopup?.() && l.getLatLng?.().equals(at)).at(-1);
+  if (!same) return;
+  same.getPopup().options.autoPan = false; // the map stays where it is
+  same.openPopup();
+}
+/** Where the popup open on the map is, if one is. */
+let popupAt;
+map.on("popupopen", ({ popup }) => (popupAt = popup.getLatLng()));
+map.on("popupclose", () => (popupAt = undefined));
 
 /** A trip, leaving at this moment, whatever was asked before. */
 function leaveNow(from, to) {
@@ -490,9 +597,10 @@ function showAvoided(avoided) {
   box.hidden = avoided.length === 0;
   if (box.hidden) return;
   const what = avoided.length === 1 ? "a cancelled trip" : `${avoided.length} cancelled trips`;
-  const list = avoided.map((a) => `${a.mode} ${a.line} at ${a.departure} from ${stopName(a.from)}`).join(", ");
-  box.textContent = `Planned around ${what}: ${list}.`;
+  box.textContent = `Planned around ${what}: ${rideList(avoided)}.`;
 }
+
+const rideList = (rides) => rides.map((r) => `${r.mode} ${r.line} at ${r.departure} from ${stopName(r.from)}`).join(", ");
 
 /**
  * A date outside the timetable can still have journeys: PID's trains are published for the
