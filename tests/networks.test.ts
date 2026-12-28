@@ -284,3 +284,24 @@ describe("random networks", () => {
     expect(scans).toBeLessThan(6000); // 4694 when written; 12012 with every pattern of the origin scanned each time
   });
 });
+
+it("a journey at the end of the window isn't lost to one just after it that arrives at the same time", () => {
+  // From C to A until 10:37: bus 1 at 10:21, or at 10:37 on foot to B for bus 2. Bus 3 leaves C itself at 10:40 and
+  // is at A at 10:44 as well: just as good, but too late for this window.
+  const place = (index: number): Stop => ({
+    index, id: `S${index}`, name: `S${index}`, lat: 50 + index, lon: 14, parent: "", locationType: 0, platform: "", level: undefined, wheelchair: 0,
+  });
+  const bus = (n: number, stops: number[], times: number[]): Trip => ({
+    id: `bus ${n}`, routeId: `R${n}`, headsign: "", stops: Int32Array.from(stops), arrivals: Int32Array.from(times), departures: Int32Array.from(times),
+    canBoard: new Uint8Array(stops.length).fill(1), canAlight: new Uint8Array(stops.length).fill(1), wheelchair: 0, shapeId: "", distances: new Float32Array(stops.length),
+  });
+  const [a, b, c] = [0, 1, 2];
+  const stops = [a, b, c].map(place);
+  const tt = buildTimetable({
+    date: { year: 2026, month: 12, day: 15 }, stops, stopById: new Map(stops.map((s) => [s.id, s.index])), routes: new Map(),
+    trips: [bus(1, [c, a], [37260, 37500]), bus(2, [b, a, c], [38400, 38640, 38880]), bus(3, [c, a], [38400, 38640])],
+    transfers: [{ from: c, to: b, seconds: 180 }], pathways: [], stats: { stopTimesRead: 0, tripsInFeed: 0 },
+  });
+  const found = profile(tt, { from: [c], to: [a], departAt: 37020, window: 1200, maxTransfers: 0 });
+  expect(found.map((j) => [j.departure, j.arrival, j.legs.length])).toEqual([[37260, 37500, 1], [38220, 38640, 2]]);
+});

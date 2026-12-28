@@ -144,7 +144,7 @@ Prague's PID feed of 9 Nov 2026 (valid 9-22 Nov), on a laptop with Node 26:
 | Memory | ~380 MB resident with two dates, shapes and the whole feed loaded (was ~760 MB before dates shared the stop-time arrays) |
 | One query | 4.1 ms median (p90 6.5) for one departure; 5.5 ms median (p90 26) over a 60-minute window (rRAPTOR); 300 random queries, 16 Nov (were 9.3 and 11.7 before flat arrays and reused labels) |
 | Searching less, Dec 2026 | 60-minute windows between busy stations: 85 -> 46 ms median, random stops 26 -> 21 ms, old and new alternated on a loaded laptop (so slower than the row above); 94% fewer labels copied, 57% fewer binary searches; 22 Dec |
-| Bounds, Dec 2026 | 60-minute windows between busy stations: 79 -> 13 ms (Anděl to Letiště) and 94 -> 7 ms (Hlavní nádraží to Černý Most), random stops 6.0 -> 4.7 ms median (p90 27 -> 19); ten steps earlier and later 437 -> 97 ms; every journey of a day 1,360 -> 134 ms, or 953 -> 764 ms when an answer has a tie and is looked for again; old and new alternated, 22 Dec |
+| Bounds, Dec 2026 | 60-minute windows between busy stations: 79 -> 13 ms (Anděl to Letiště) and 94 -> 7 ms (Hlavní nádraží to Černý Most), random stops 6.0 -> 4.7 ms median (p90 27 -> 19); ten steps earlier and later 437 -> 97 ms; every journey of a day 1,360 -> 134 ms, or 953 -> 764 ms when an answer has a tie and is looked for again (at worst that is slower than before: Pařížská to Krychnov, 66 -> 110 ms); old and new alternated, 22 Dec |
 | One query by arrival | 13.9 ms median (p90 28) for the last departure, 22 ms (p90 61) over a 60-minute window; forward searches in the same run 9.6 ms (p90 39); 300 random queries, 22 Dec |
 
 Compared with the official planner ([IDOS for PID](https://idos.cz/pid/spojeni/)) on Tuesday

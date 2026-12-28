@@ -613,7 +613,9 @@ function* settled(tt: Timetable, query: Query, pick: (found: Journey[]) => Journ
       search.release();
     }
     const picked = pick(found);
-    if (thorough || !picked.some((j) => search.tied.has(j))) return picked;
+    // One leaving after the window isn't in the answer, but as good a way inside it may be the one it hid.
+    const end = query.departAt + (query.window ?? 0);
+    if (thorough || !found.some((j) => search.tied.has(j) && (j.departure > end || picked.includes(j)))) return picked;
   }
   return [];
 }
