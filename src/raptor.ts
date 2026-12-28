@@ -23,7 +23,16 @@
  * network. The result is a profile: the Pareto set over a later departure, an earlier arrival
  * and fewer transfers. For that to be right, a label is only compared with labels of its own
  * round (a later departure with more vehicles must not hide an earlier one with fewer).
+ *
+ * Two things keep a run small. All a run can board first that the run before couldn't is what
+ * leaves at its very moment, so only that is scanned from the origin (see departuresIn). And what
+ * can't reach the destination before the best journey known isn't followed (see bounds.ts).
+ *
+ * Two ways to be somewhere at the same moment are equally good, and the first one met is taken. What
+ * isn't followed changes which that is, so a search notes such ties, and an answer with one is
+ * looked for again, following everything (see settled): it never depends on the bounds.
  */
+import { type Least, leastTo, leastUnknown } from "./bounds.js";
 import { finish, type InPieces } from "./pieces.js";
 import type { Timetable } from "./timetable.js";
 import { arrival, departure } from "./timetable.js";
@@ -101,7 +110,12 @@ interface Labels {
   boardPosition: Int32Array;
   alightPosition: Int32Array;
   walkFrom: Int32Array;
+  /** Whether another vehicle (RIDE_TIED) or walk (WALK_TIED) got there at the very same time. */
+  tied: Uint8Array;
 }
+
+const RIDE_TIED = 1;
+const WALK_TIED = 2;
 
 function labels(n: number): Labels {
   return {
@@ -114,30 +128,46 @@ function labels(n: number): Labels {
     boardPosition: new Int32Array(n).fill(-1),
     alightPosition: new Int32Array(n).fill(-1),
     walkFrom: new Int32Array(n).fill(-1),
+    tied: new Uint8Array(n),
   };
 }
 
 /**
- * Labels of finished searches, per timetable, for the next search to reuse: allocating and
- * filling them took a fifth of a search's time. Only the three arrivals are reset: the
- * rest is written with them (an arrival, a ride's arrival) and only read where they are set.
+ * What finished searches leave for the next ones on the timetable to reuse, clean: allocating and
+ * filling it took a fifth of a search's time.
  */
-const spare = new WeakMap<Timetable, Labels[]>();
-const MAX_SPARE = 64;
-
-function takeLabels(tt: Timetable): Labels {
-  const reused = spare.get(tt)?.pop();
-  if (!reused) return labels(tt.feed.stops.length);
-  reused.arrival.fill(Infinity);
-  reused.rideArrival.fill(Infinity);
-  reused.soonestRide.fill(Infinity);
-  return reused;
+interface Spare {
+  readonly labels: Labels[];
+  readonly desks: Desk[];
 }
 
-function giveBack(tt: Timetable, rounds: Labels[]): void {
-  let pool = spare.get(tt);
-  if (!pool) spare.set(tt, (pool = []));
-  for (const l of rounds) if (pool.length < MAX_SPARE) pool.push(l);
+const spare = new WeakMap<Timetable, Spare>();
+const MAX_SPARE = 64;
+const MAX_DESKS = 8;
+
+function spareOf(tt: Timetable): Spare {
+  let of = spare.get(tt);
+  if (!of) spare.set(tt, (of = { labels: [], desks: [] }));
+  return of;
+}
+
+/**
+ * Only the three arrivals are reset, and only where the search set them: the rest is written with
+ * them (an arrival, a ride's arrival) and only read where they are set.
+ */
+function giveBack(tt: Timetable, rounds: Labels[], desk: Desk): void {
+  const { labels, desks } = spareOf(tt);
+  const { list, size } = desk.touched;
+  for (const l of rounds) {
+    if (labels.length >= MAX_SPARE) break;
+    for (let i = 0; i < size; i++) {
+      const s = list[i]!;
+      l.arrival[s] = l.rideArrival[s] = l.soonestRide[s] = Infinity;
+    }
+    labels.push(l);
+  }
+  desk.touched.clear();
+  if (desks.length < MAX_DESKS) desks.push(desk);
 }
 
 /**
@@ -189,7 +219,7 @@ function flat(tt: Timetable): Flat {
 class Marks {
   readonly list: Int32Array;
   size = 0;
-  private readonly has: Uint8Array;
+  readonly has: Uint8Array;
 
   constructor(n: number) {
     this.list = new Int32Array(n);
@@ -209,6 +239,38 @@ class Marks {
   clear(): void {
     for (let i = 0; i < this.size; i++) this.has[this.list[i]!] = 0;
     this.size = 0;
+  }
+}
+
+/** The sets and queues a search works with, besides its labels. */
+class Desk {
+  /** The stops the round before marked, and those this one does: they swap places. */
+  before: Marks;
+  marked: Marks;
+  /** The stops a vehicle of this round reached sooner than any before: where walks start. */
+  readonly ridden: Marks;
+  /** The stops any round of this run has improved: the only ones the rounds after it can learn from. */
+  readonly improved: Marks;
+  /** The stops any run has improved. */
+  readonly touched: Marks;
+  /** The patterns to scan this round, in the order first met, and their first and last marked position. */
+  readonly queue: Int32Array;
+  readonly queueFrom: Int32Array;
+  readonly queueLast: Int32Array;
+  /** The number of the last run each pattern had a trip leaving at the time of (see Search.run). */
+  readonly leavingIn: Uint32Array;
+  runs = 0;
+
+  constructor(stops: number, patterns: number) {
+    this.before = new Marks(stops);
+    this.marked = new Marks(stops);
+    this.ridden = new Marks(stops);
+    this.improved = new Marks(stops);
+    this.touched = new Marks(stops);
+    this.queue = new Int32Array(patterns);
+    this.queueFrom = new Int32Array(patterns).fill(-1);
+    this.queueLast = new Int32Array(patterns);
+    this.leavingIn = new Uint32Array(patterns);
   }
 }
 
@@ -234,30 +296,29 @@ export class Search {
   private readonly targets: Set<number>;
   private readonly skip: ReadonlySet<string> | undefined;
   private readonly flat: Flat;
-  /** Marked stops: those of the round before, until the queue is built; then this round's. */
-  private readonly marked: Marks;
-  /** The stops a vehicle of this round reached sooner than any before: where walks start. */
-  private readonly ridden: Marks;
-  /** The stops any round of this run has improved: the only ones the rounds after it can learn from. */
-  private readonly improved: Marks;
-  /** The patterns to scan this round, in the order first met, and from which position. */
-  private readonly queue: Int32Array;
-  private readonly queueFrom: Int32Array;
+  private readonly desk: Desk;
+  /** The least time from each stop to the destination. */
+  private readonly least: Least;
+  private readonly thorough: boolean;
+  /** The journeys found for which there was another way, just as good at every step but one or more. */
+  readonly tied = new Set<Journey>();
 
+  /** `thorough`: follow all there is time for, not only what the least times allow. */
   constructor(
     private readonly tt: Timetable,
     private readonly query: Query,
+    thorough = false,
   ) {
     const n = tt.feed.stops.length;
-    this.rounds = Array.from({ length: query.maxTransfers + 2 }, () => takeLabels(tt));
+    const { labels: used, desks } = spareOf(tt);
+    this.rounds = Array.from({ length: query.maxTransfers + 2 }, () => used.pop() ?? labels(n));
+    this.desk = desks.pop() ?? new Desk(n, tt.patterns.length);
     this.targets = new Set(query.to);
     this.skip = query.skip && query.skip.size > 0 ? query.skip : undefined;
     this.flat = flat(tt);
-    this.marked = new Marks(n);
-    this.ridden = new Marks(n);
-    this.improved = new Marks(n);
-    this.queue = new Int32Array(tt.patterns.length);
-    this.queueFrom = new Int32Array(tt.patterns.length).fill(-1);
+    const least = thorough ? undefined : leastTo(tt, query.to);
+    this.thorough = least === undefined;
+    this.least = least ?? leastUnknown(tt);
   }
 
   /** The earliest trip to catch, as earliestTrip, passing over trips not to take. */
@@ -269,19 +330,29 @@ export class Search {
     return trip;
   }
 
-  run(departAt: number): Journey[] {
+  /**
+   * `leaving`: the patterns with a trip to board at the origin leaving at just this time (minus the
+   * walk to it), when every such time between this run and the one before had its own run. Any
+   * other pattern has the same first trip as then, and nothing new to say.
+   */
+  run(departAt: number, leaving?: readonly number[]): Journey[] {
     const { tt, query, rounds, targets } = this;
     if (query.from.length === 0 || targets.size === 0 || query.from.some((s) => targets.has(s))) return [];
     const { patternStart, pattern: stopPattern, position: stopPosition, walkStart, walkTo, walkSeconds } = this.flat;
-    const { queue, queueFrom } = this;
-    const { marked, ridden, improved } = this;
+    const { desk, thorough } = this;
+    const { any: least, one: leastInOne, closest } = this.least;
+    const { ridden, improved, queue, queueFrom, queueLast, leavingIn } = desk;
+    const run = ++desk.runs;
+    if (leaving) for (const p of leaving) leavingIn[p] = run;
+    let { before, marked } = desk;
     marked.clear();
     improved.clear();
 
     // Round 0: being at the origin, and walking from there.
     const start = rounds[0]!;
+    const known = thorough ? Infinity : this.bestTarget(rounds[1]!);
     for (const s of query.from) {
-      if (departAt < start.arrival[s]!) {
+      if (departAt < start.arrival[s]! && departAt + least[s]! < known) {
         start.arrival[s] = departAt;
         start.kind[s] = ORIGIN;
         marked.add(s);
@@ -291,7 +362,7 @@ export class Search {
       for (let w = walkStart[s]!; w < walkStart[s + 1]!; w++) {
         const to = walkTo[w]!;
         const t = departAt + walkSeconds[w]!;
-        if (t < start.arrival[to]!) {
+        if (t < start.arrival[to]! && t + least[to]! < known) {
           start.arrival[to] = t;
           start.kind[to] = WALK;
           start.walkFrom[to] = s;
@@ -302,7 +373,7 @@ export class Search {
 
     improved.addAll(marked);
 
-    const improvedRounds: number[] = [];
+    const improvedRounds: { round: number; targetTied: boolean }[] = [];
     let k = 1;
     for (; k < rounds.length && marked.size > 0; k++) {
       const previous = rounds[k - 1]!;
@@ -311,54 +382,90 @@ export class Search {
       const targetBefore = this.bestTarget(current);
 
       // 1. Each pattern serving an improved stop, from its first such stop.
+      [before, marked] = [marked, before];
+      marked.clear();
       let queued = 0;
-      for (let m = 0; m < marked.size; m++) {
-        const stop = marked.list[m]!;
+      for (let m = 0; m < before.size; m++) {
+        const stop = before.list[m]!;
+        if (!thorough && previous.arrival[stop]! + least[stop]! >= targetBefore) continue;
         for (let e = patternStart[stop]!; e < patternStart[stop + 1]!; e++) {
           const p = stopPattern[e]!;
+          if (k === 1 && leaving && leavingIn[p] !== run) continue;
           const position = stopPosition[e]!;
-          const known = queueFrom[p]!;
-          if (known < 0) queue[queued++] = p;
-          if (known < 0 || position < known) queueFrom[p] = position;
+          if (!thorough && k === rounds.length - 1 && closest[p]! <= position) continue; // no vehicle after this one
+          const first = queueFrom[p]!;
+          if (first < 0) queue[queued++] = p;
+          if (first < 0 || position < first) queueFrom[p] = position;
+          if (first < 0 || position > queueLast[p]!) queueLast[p] = position;
         }
       }
-      marked.clear();
       ridden.clear();
 
-      // 2. Scan the patterns. Target pruning: an arrival no earlier than the best known at the
-      // destination (in this round) can't lead to a better journey.
+      // 2. Scan the patterns. Target pruning: an arrival can't lead to a better journey if the
+      // least time from there on ends no earlier than the best known at the destination (in this
+      // round). Then the rest of that trip can't either, nor any trip after it.
       let targetBound = targetBefore;
+      // Beyond this round, a stop is of use only for the next ones, and those have a bound of their own.
+      const next = k + 1 < rounds.length ? this.bestTarget(rounds[k + 1]!) : -Infinity;
+      // What gets there just as soon as this run's best is followed too, to know of the tie.
+      let limit = targetBefore;
+      let targetTied = false;
+      const useful = (stop: number, t: number) =>
+        thorough ? t < targetBound : t + leastInOne[stop]! < limit || t + least[stop]! < Math.min(next, limit);
+      /** Whether being at `stop` at `t` is news: not at the destination as late as already known. */
+      const news = (stop: number, t: number) => {
+        if (!targets.has(stop)) return true;
+        if (t >= targetBound) {
+          targetTied ||= t === targetBound && t < targetBefore;
+          return false;
+        }
+        targetBound = t;
+        limit = t + 1;
+        targetTied = false;
+        return true;
+      };
       for (let q = 0; q < queued; q++) {
         const p = queue[q]!;
         const from = queueFrom[p]!;
+        const last = queueLast[p]!;
         queueFrom[p] = -1;
         const pattern = tt.patterns[p]!;
+        const stops = pattern.stops;
+        const end = k === rounds.length - 1 ? closest[p]! + 1 : stops.length;
         let trip = -1;
         let boardPosition = -1;
-        for (let i = from; i < pattern.stops.length; i++) {
-          const stop = pattern.stops[i]!;
-          if (trip >= 0 && pattern.canAlight[i]) {
+        for (let i = from; i < end && (trip >= 0 || i <= last); i++) {
+          const stop = stops[i]!;
+          if (trip >= 0) {
             const t = arrival(pattern, trip, i);
-            if (t < current.soonestRide[stop]! && t < targetBound) {
+            if (!thorough && t + least[stop]! >= limit) {
+              trip = -1;
+            } else if (!pattern.canAlight[i]) {
+              // stays on
+            } else if (t === current.rideArrival[stop]!) {
+              current.tied[stop]! |= RIDE_TIED;
+            } else if (t < current.soonestRide[stop]! && useful(stop, t) && news(stop, t)) {
               current.soonestRide[stop] = t;
               current.rideArrival[stop] = t;
               current.pattern[stop] = p;
               current.trip[stop] = trip;
               current.boardPosition[stop] = boardPosition;
               current.alightPosition[stop] = i;
+              current.tied[stop]! &= ~RIDE_TIED;
               ridden.add(stop);
               if (t < current.arrival[stop]!) {
                 current.arrival[stop] = t;
                 current.kind[stop] = RIDE;
                 marked.add(stop);
-                if (targets.has(stop)) targetBound = Math.min(targetBound, t);
               }
             }
           }
           // Could an earlier trip be caught here, having arrived in the previous round? Not if the
           // one just before has left: trips don't overtake, so the search for it can be spared.
+          // Nor of use at a stop the round before didn't improve: its trip was taken from there then.
+          if (i > last || !before.has[stop] || !pattern.canBoard[i]) continue;
           const ready = previous.arrival[stop]!;
-          if (pattern.canBoard[i] && ready < Infinity && (trip < 0 || (trip > 0 && ready <= departure(pattern, trip - 1, i)))) {
+          if ((thorough ? ready < Infinity : ready + least[stop]! < limit) && (trip < 0 || (trip > 0 && ready <= departure(pattern, trip - 1, i)))) {
             const earlier = this.catchable(p, i, ready);
             if (earlier >= 0 && (trip < 0 || earlier < trip)) {
               trip = earlier;
@@ -375,23 +482,32 @@ export class Search {
         for (let w = walkStart[stop]!; w < walkStart[stop + 1]!; w++) {
           const to = walkTo[w]!;
           const t = current.rideArrival[stop]! + walkSeconds[w]!;
-          if (t < current.arrival[to]! && t < targetBound) {
+          if (t === current.arrival[to]! && current.kind[to] === WALK) {
+            current.tied[to]! |= WALK_TIED;
+          } else if (t < current.arrival[to]! && useful(to, t) && news(to, t)) {
             current.arrival[to] = t;
             current.kind[to] = WALK;
             current.walkFrom[to] = stop;
+            current.tied[to]! &= ~WALK_TIED;
             marked.add(to);
-            if (targets.has(to)) targetBound = Math.min(targetBound, t);
           }
         }
       }
       improved.addAll(marked);
       improved.addAll(ridden);
-      if (this.bestTarget(current) < targetBefore) improvedRounds.push(k);
+      if (this.bestTarget(current) < targetBefore) improvedRounds.push({ round: k, targetTied });
     }
+    desk.before = before;
+    desk.marked = marked;
+    desk.touched.addAll(improved);
     // The rounds not needed this time learn of it too: the next run only passes on its own.
     for (; k < rounds.length; k++) this.passOn(rounds[k - 1]!, rounds[k]!);
 
-    return improvedRounds.map((k) => reconstruct(tt, rounds, k, this.bestTargetStop(rounds[k]!)));
+    return improvedRounds.map(({ round, targetTied }) => {
+      const { journey, tied } = reconstruct(tt, rounds, round, this.bestTargetStop(rounds[round]!));
+      if (tied || targetTied) this.tied.add(journey);
+      return journey;
+    });
   }
 
   /**
@@ -399,7 +515,7 @@ export class Search {
    * the stops it improved need a look, not all of the feed's.
    */
   private passOn(previous: Labels, current: Labels): void {
-    const { list, size } = this.improved;
+    const { list, size } = this.desk.improved;
     for (let i = 0; i < size; i++) {
       const s = list[i]!;
       if (previous.arrival[s]! < current.arrival[s]!) {
@@ -412,7 +528,7 @@ export class Search {
 
   /** Done: its labels go to the next search on this timetable (run no more after this). */
   release(): void {
-    giveBack(this.tt, this.rounds);
+    if (this.rounds.length > 0) giveBack(this.tt, this.rounds, this.desk);
     this.rounds = [];
   }
 
@@ -435,16 +551,24 @@ export class Search {
  * comes last, so the next journey is found even when nothing leaves in the window.
  */
 export function departureTimes(tt: Timetable, query: Query): number[] {
+  return departuresIn(tt, query).map(([time]) => time);
+}
+
+/** Those times, each with the patterns that leave then. */
+function departuresIn(tt: Timetable, query: Query): [time: number, patterns: number[]][] {
   const from = query.departAt;
   const until = from + (query.window ?? 0);
-  const times = new Set<number>([from]);
+  const times = new Map<number, number[]>([[from, []]]);
   const add = (stop: number, walk: number) => {
     for (const { pattern, position } of tt.stopPatterns[stop]!) {
       const p = tt.patterns[pattern]!;
       if (!p.canBoard[position]) continue;
-      for (let t = 0; t < p.trips.length; t++) {
+      for (let t = earliestTrip(tt, pattern, position, from + walk); t >= 0 && t < p.trips.length; t++) {
         const leave = departure(p, t, position) - walk;
-        if (leave >= from && leave <= until) times.add(leave);
+        if (leave > until) break;
+        const patterns = times.get(leave);
+        if (patterns) patterns.push(pattern);
+        else times.set(leave, [pattern]);
       }
     }
   };
@@ -452,7 +576,7 @@ export function departureTimes(tt: Timetable, query: Query): number[] {
     add(s, 0);
     for (const { to, seconds } of tt.footpaths[s]!) add(to, seconds);
   }
-  return [...times].sort((a, b) => b - a);
+  return [...times].sort(([a], [b]) => b - a);
 }
 
 /** True if `a` is at least as good as `b` in departure, arrival and transfers, and better in one. */
@@ -471,17 +595,34 @@ export function profile(tt: Timetable, query: Query): Journey[] {
   return finish(profiling(tt, query));
 }
 
-export function* profiling(tt: Timetable, query: Query): InPieces<Journey[]> {
-  const search = new Search(tt, query);
-  const found: Journey[] = [];
-  try {
-    for (const t of departureTimes(tt, query)) {
-      found.push(...search.run(t));
-      yield;
+/**
+ * What `pick` makes of the journeys found in the window. If one it picked was a matter of which of two
+ * equal ways came first, they are all looked for again, thoroughly.
+ */
+function* settled(tt: Timetable, query: Query, pick: (found: Journey[]) => Journey[]): InPieces<Journey[]> {
+  const departures = (query.window ?? 0) > 0 ? departuresIn(tt, query) : [[query.departAt, []] as const];
+  for (const thorough of [false, true]) {
+    const search = new Search(tt, query, thorough);
+    const found: Journey[] = [];
+    try {
+      for (const [i, [time, leaving]] of departures.entries()) {
+        found.push(...search.run(time, i > 0 ? leaving : undefined)); // the first can board what leaves at any later time
+        yield;
+      }
+    } finally {
+      search.release();
     }
-  } finally {
-    search.release();
+    const picked = pick(found);
+    if (thorough || !picked.some((j) => search.tied.has(j))) return picked;
   }
+  return [];
+}
+
+export function* profiling(tt: Timetable, query: Query): InPieces<Journey[]> {
+  return yield* settled(tt, query, (found) => worthTaking(query, found));
+}
+
+function worthTaking(query: Query, found: Journey[]): Journey[] {
   const pareto = found.filter((j, i) => !found.some((other, o) => (o !== i && dominates(other, j)) || (o < i && same(other, j))));
   const until = query.departAt + (query.window ?? 0);
   const inside = pareto.filter((j) => j.departure <= until);
@@ -492,14 +633,9 @@ function same(a: Journey, b: Journey): boolean {
   return a.departure === b.departure && a.arrival === b.arrival && a.transfers === b.transfers;
 }
 
-/** One search from departAt, its labels given back after. */
-function once(tt: Timetable, query: Query): Journey[] {
-  const search = new Search(tt, query);
-  try {
-    return search.run(query.departAt);
-  } finally {
-    search.release();
-  }
+/** One search from departAt: the best journeys, one per number of changes, or those of them picked. */
+export function once(tt: Timetable, query: Omit<Query, "window">, pick = (found: Journey[]) => found): Journey[] {
+  return finish(settled(tt, { ...query, window: 0 }, pick));
 }
 
 /**
@@ -513,7 +649,10 @@ export function plan(tt: Timetable, query: Query): Journey[] {
 }
 
 export function* planning(tt: Timetable, query: Query): InPieces<Journey[]> {
-  const candidates = (query.window ?? 0) > 0 ? yield* profiling(tt, query) : once(tt, query);
+  return yield* settled(tt, query, (found) => shortAnswer(query, (query.window ?? 0) > 0 ? worthTaking(query, found) : found));
+}
+
+function shortAnswer(query: Query, candidates: Journey[]): Journey[] {
   const byTransfers = new Map<number, Journey>();
   for (const j of candidates) {
     const known = byTransfers.get(j.transfers);
@@ -542,8 +681,9 @@ export function withoutDetours(journeys: Journey[], departAt: number): Journey[]
   return journeys.filter((j) => j.arrival <= fastest + slack);
 }
 
-function reconstruct(tt: Timetable, rounds: Labels[], round: number, target: number): Journey {
+function reconstruct(tt: Timetable, rounds: Labels[], round: number, target: number): { journey: Journey; tied: boolean } {
   const legs: Leg[] = [];
+  let tied = false;
   let k = round;
   let stop = target;
   let walkedFrom = false; // the stop is where a walk of round k started (by vehicle, unless round 0)
@@ -560,6 +700,7 @@ function reconstruct(tt: Timetable, rounds: Labels[], round: number, target: num
       const from = l.walkFrom[stop]!;
       // Round 0 walks start at the origin; later ones where a vehicle of the round arrived.
       const fromArrival = k === 0 ? l.arrival[from]! : l.rideArrival[from]!;
+      tied ||= k > 0 && (l.tied[stop]! & WALK_TIED) !== 0;
       legs.push({ kind: "walk", from, to: stop, departure: fromArrival, arrival: l.arrival[stop]! });
       stop = from;
       walkedFrom = true;
@@ -570,6 +711,7 @@ function reconstruct(tt: Timetable, rounds: Labels[], round: number, target: num
     const board = l.boardPosition[stop]!;
     const alight = l.alightPosition[stop]!;
     const t = pattern.trips[trip]!;
+    tied ||= (l.tied[stop]! & RIDE_TIED) !== 0;
     legs.push({
       kind: "ride",
       routeId: pattern.routeId,
@@ -593,10 +735,11 @@ function reconstruct(tt: Timetable, rounds: Labels[], round: number, target: num
     legs[0] = { ...first, departure: second.departure - duration, arrival: second.departure };
   }
   const rides = legs.filter((leg): leg is RideLeg => leg.kind === "ride");
-  return {
+  const journey = {
     legs,
     departure: legs[0]?.departure ?? 0,
     arrival: legs[legs.length - 1]?.arrival ?? 0,
     transfers: Math.max(0, rides.length - 1),
   };
+  return { journey, tied };
 }

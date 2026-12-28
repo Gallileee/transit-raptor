@@ -1,5 +1,24 @@
 # Progress log
 
+## 2026-12-28: a window's search follows only what can still be in time
+
+Why: in a profile of `/api/plan` 80% of the CPU is `Search.run`. From a busy stop an hour has about 1,400
+departures to search from, and 27 of those runs find a journey.
+
+Done: a run scans from the origin only the patterns leaving at its moment (raptor.ts, departuresIn); the
+least time to the destination prunes stops (bounds.ts); the last round looks only at patterns that go near
+the destination. 8 of 3,000 answers were then another way, equal in departure, arrival and changes, so a search
+notes ties and looks again without the bounds when the answer has one (about 1 search in 16).
+
+Verified on PID, 22 Dec, against the version before: 2,000 plans (`compare-journeys`) and 4,950 random plans, lists,
+arrivals, earlier and later (two thirds of them step-free, a quarter with skipped trips) are identical, leg by leg. 419
+unit tests, typecheck, e2e (Edge). Broken on purpose: the unit tests notice bounds that are too high, but not a
+missing second look; only the comparison on PID shows that one.
+
+Not done, by the profile: a command line `plan` is 0.57 s, about 0.4 s of it opening the feed: the walks
+between stops (0.1 s, the same every day) could be kept in the cache file. Compression and ETags are on
+the branch `perf2/compression`: a day's list is 4.9 MB, 0.7 MB with gzip and 63 kB with Brotli.
+
 ## 2026-12-27: less work per search
 
 Why: a profile of `/api/plan` on PID put 95% of the CPU in `Search.run`. A third of that was copying
