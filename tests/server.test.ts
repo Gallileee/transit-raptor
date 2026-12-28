@@ -1,8 +1,10 @@
 /**
  * The HTTP API and the page, on the test feed, through a real server on a free port.
  */
+import { type IncomingHttpHeaders, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAppServer } from "../src/server.js";
 import { Planner } from "../src/service.js";
@@ -28,6 +30,64 @@ async function get(path: string, init?: RequestInit) {
   }
   return { status: response.status, headers: response.headers, text, json: json as any };
 }
+
+describe("what is sent", () => {
+  /** The answer as it comes over the wire: fetch would unpack it. */
+  const raw = (path: string, headers: Record<string, string> = {}, method = "GET") =>
+    new Promise<{ status: number; headers: IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      request(base + path, { headers, method }, (res) => {
+        const parts: Buffer[] = [];
+        res.on("data", (part) => parts.push(part));
+        res.on("end", () => resolve({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(parts) }));
+      }).on("error", reject).end();
+    });
+  const PLAN = "/api/plan?from=alpha&to=delta&date=2026-11-10&time=08:00";
+
+  it.each(["/app.js", "/style.css", "/departures", PLAN])("%s is compressed the way the browser asks for, and the same inside", async (path) => {
+    const plain = await raw(path);
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.headers.vary).toBe("Accept-Encoding");
+    const inside = (body: Buffer) => body.toString().replace(/"(answeredAt|loadedAt)":"[^"]+"/g, "");
+    for (const [accepts, coding, unpack] of [
+      ["gzip, deflate, br, zstd", "br", brotliDecompressSync],
+      ["gzip, deflate", "gzip", gunzipSync],
+      ["br;q=0, GZIP;q=0.5", "gzip", gunzipSync],
+    ] as const) {
+      const packed = await raw(path, { "Accept-Encoding": accepts });
+      expect([packed.headers["content-encoding"], packed.headers.vary, packed.headers["content-type"]]).toEqual([coding, "Accept-Encoding", plain.headers["content-type"]]);
+      expect(Number(packed.headers["content-length"])).toBe(packed.body.length);
+      expect(packed.body.length).toBeLessThan(plain.body.length * 0.6);
+      expect(inside(unpack(packed.body))).toBe(inside(plain.body));
+    }
+    expect((await raw(path, { "Accept-Encoding": "gzip;q=0.0, identity" })).headers["content-encoding"]).toBeUndefined();
+  });
+
+  it("leaves alone what is small or compressed already", async () => {
+    for (const path of ["/api/feed", "/favicon.svg", "/icon-192.png", "/api/plan?from=alpha&to=nowhere"]) {
+      expect((await raw(path, { "Accept-Encoding": "br" })).headers["content-encoding"], path).toBeUndefined();
+    }
+  });
+
+  it("sends a file of the page again only if it has changed", async () => {
+    const first = await raw("/app.js", { "Accept-Encoding": "br" });
+    const { etag } = first.headers;
+    expect(etag).toMatch(/^W\/"[\w-]{22}"$/);
+    const again = await raw("/app.js", { "Accept-Encoding": "br", "If-None-Match": `W/"other", ${etag}` });
+    expect([again.status, again.body.length, again.headers.etag, again.headers["cache-control"]]).toEqual([304, 0, etag, "no-cache"]);
+    expect(again.headers["content-security-policy"]).toBe(first.headers["content-security-policy"]);
+    expect((await raw("/app.js", { "If-None-Match": 'W/"other"' })).status).toBe(200);
+    expect((await raw("/style.css")).headers.etag).not.toBe(etag);
+    expect((await raw(PLAN)).headers.etag).toBeUndefined();
+  });
+
+  it("answers HEAD with the length and no body", async () => {
+    for (const path of ["/app.js", PLAN]) {
+      const { status, headers, body } = await raw(path, { "Accept-Encoding": "br" }, "HEAD");
+      expect([status, headers["content-encoding"], body.length], path).toEqual([200, "br", 0]);
+      expect(Number(headers["content-length"])).toBeGreaterThan(200);
+    }
+  });
+});
 
 describe("GET /api/plan", () => {
   it("returns journeys with names, times, colours and a path for the map", async () => {

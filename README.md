@@ -175,7 +175,8 @@ time in seconds vs a `HH:MM:SS` string); strict types catch that at compile time
 The web page is plain HTML, CSS and JavaScript (`web/`, no build step) with
 [Leaflet](https://leafletjs.com/) 1.9.4 from cdnjs (pinned, with subresource integrity) and
 OpenStreetMap tiles. The server is `node:http` (`src/server.ts`): a handful of routes don't
-need a framework. Both pages share an SVG icon (`web/favicon.svg`) and a web app
+need a framework. It compresses its answers itself (Brotli or gzip, whichever the browser takes) and
+sends a page's file again only when it has changed. Both pages share an SVG icon (`web/favicon.svg`) and a web app
 manifest (`web/manifest.webmanifest`) with PNG icons drawn from that SVG by `npm run icons`, so Chrome on
 Android can install the planner as an app. It has to be reached over HTTPS or as localhost for
 that (browsers' rule), and it needs the server: nothing works offline.

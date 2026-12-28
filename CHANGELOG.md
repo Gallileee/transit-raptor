@@ -14,6 +14,8 @@
 - Searches over a window do less again: they scan from the origin only what leaves at that moment, and
   follow only what can still reach the destination in time. Between busy stations of Prague
   an hour takes 7-13 ms instead of 79-94, between random stops 4.7 instead of 6.0. The journeys found are the same.
+- Answers and the page's files are sent as Brotli or gzip: every journey of a day from Anděl to Letiště is 63 kB
+  instead of 4.9 MB, an ordinary search 10 kB instead of 42. Opening the page again sends its files only if they have changed.
 
 ## 0.12.0 (2026-12-24)
 

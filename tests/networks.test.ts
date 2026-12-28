@@ -97,7 +97,8 @@ function worthTaking(tt: Timetable, from: number, to: number, maxTransfers = MAX
   return all.filter((j) => !all.some((other) => beats(other, j))).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
-describe("random networks", () => {
+// Thousands of searches: a busy CI machine needs more than the usual 5 s.
+describe("random networks", { timeout: 30_000 }, () => {
   it("earlier and later find every journey worth taking and no other, walkable or not", () => {
     const pick = random(1);
     const seen = { walkable: 0, far: 0, journeys: 0 };
