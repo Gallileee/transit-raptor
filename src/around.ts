@@ -21,14 +21,14 @@
  * All of it in pieces: the generators yield undefined between searches, for the caller to pause.
  */
 import { mirroring } from "./arrive-by.js";
-import { type Journey, profiling, type Query, Search, withoutDetours } from "./raptor.js";
+import { type Journey, once, profiling, type Query, Search, withoutDetours } from "./raptor.js";
 import { DAY } from "./time.js";
 import { directWalk, type Timetable } from "./timetable.js";
 
 /** The search to continue, without its time. */
 export type Endpoints = Omit<Query, "departAt" | "window">;
 
-/** One search, not a range: the best journeys leaving from a time on, one per number of changes. */
+/** One search, not a range, for when the best journeys leave and arrive, one per number of changes: which ones they are, `once` says. */
 function searchFrom(tt: Timetable, query: Endpoints, departAt: number): Journey[] {
   const search = new Search(tt, { ...query, departAt });
   const journeys = search.run(departAt);
@@ -87,9 +87,10 @@ export function* laterJourneys(tt: Timetable, query: Endpoints, from: number, un
     const departure = Math.min(...firsts.map((f) => f.departure));
     if (departure < from || departure >= until) return; // Infinity when there are none
     const leaving = new Set(firsts.filter((f) => f.departure === departure).map((f) => f.transfers));
-    const found = searchFrom(tt, query, departure);
-    const shown = shownOf(found, departure, short);
-    yield* found.filter((j) => leaving.has(j.transfers) && shown.has(j)).reverse();
+    yield* once(tt, { ...query, departAt: departure }, (found) => {
+      const shown = shownOf(found, departure, short);
+      return found.filter((j) => leaving.has(j.transfers) && shown.has(j));
+    }).reverse();
     from = departure + 1;
   }
 }
@@ -122,9 +123,11 @@ export function* earlierJourneys(tt: Timetable, query: Endpoints, from: number, 
     const departure = Math.max(...best.map((arrival, k) => lastDeparture(Math.min(before(arrival), latest), k)));
     if (departure < from || departure >= until) return; // -Infinity when there are none
     until = departure;
-    const found = searchFrom(tt, query, departure);
-    const shown = shownOf(found, departure, short);
-    yield* found.filter((j) => j.arrival < best[j.transfers]! && !isListed(j.arrival) && shown.has(j));
-    best = arrivals(query, found);
+    const after = best;
+    yield* once(tt, { ...query, departAt: departure }, (found) => {
+      const shown = shownOf(found, departure, short);
+      best = arrivals(query, found);
+      return found.filter((j) => j.arrival < after[j.transfers]! && !isListed(j.arrival) && shown.has(j));
+    });
   }
 }

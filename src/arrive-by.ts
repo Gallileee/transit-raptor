@@ -11,7 +11,7 @@
  * search the first, which leaves the most time for the next change.
  */
 import { finish, type InPieces } from "./pieces.js";
-import { type Journey, planning, profiling, type Query, Search } from "./raptor.js";
+import { type Journey, once, planning, profiling, type Query } from "./raptor.js";
 import type { Footpath, Pattern, Timetable } from "./timetable.js";
 
 export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
@@ -36,11 +36,8 @@ export function* arrivingBy(tt: Timetable, query: ArriveQuery, list = false): In
   const found = yield* (list ? profiling : planning)(yield* mirroring(tt), back);
   const journeys: Journey[] = [];
   for (const { arrival, transfers } of found) {
-    const search = new Search(tt, { ...rest, from, to, departAt: -arrival, maxTransfers: transfers });
     // One journey per number of transfers, each arriving before the one before it.
-    const journey = search.run(-arrival).at(-1);
-    search.release();
-    if (journey) journeys.push(journey);
+    journeys.push(...once(tt, { ...rest, from, to, departAt: -arrival, maxTransfers: transfers }, (all) => all.slice(-1)));
     yield;
   }
   return list ? journeys.sort((a, b) => a.departure - b.departure || a.arrival - b.arrival) : journeys;
