@@ -9,13 +9,19 @@
  *   GET /icon-192.png, /icon-512.png, /icon-maskable-512.png -> the manifest's icons, for installing
  *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
+ * What a browser can unpack is sent compressed: a list of a whole day is 4.9 MB of JSON, and 63 kB as
+ * Brotli. The pages' files carry an ETag, so opening a page again sends none of them.
+ *
  * Only node:http, no framework: three routes don't need one. It listens on 127.0.0.1 unless told
  * otherwise, serves a fixed list of files (no paths from the URL reach the file system) and
  * answers bad input with 400 and a message, never with a stack trace.
  */
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants, gzip } from "node:zlib";
 import { BusyError } from "./admission.js";
 import { FeedError } from "./gtfs.js";
 import { type Planner, RequestError } from "./service.js";
@@ -57,7 +63,7 @@ export function createAppServer(planner: Planner, log: (line: string) => void = 
     handle(planner, req, res, gone.signal).catch((e: unknown) => {
       if (gone.signal.aborted) return;
       log(`error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-      if (!res.headersSent) json(res, 500, { error: "internal error" });
+      if (!res.headersSent) void json(req, res, 500, { error: "internal error" });
       else res.end();
     });
   });
@@ -69,20 +75,22 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
   res.setHeader("Referrer-Policy", "no-referrer");
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.setHeader("Allow", "GET, HEAD");
-    json(res, 405, { error: "method not allowed" });
-    return;
+    return json(req, res, 405, { error: "method not allowed" });
   }
 
   const page = STATIC[url.pathname];
   if (page) {
-    const body = await readFile(join(WEB_DIR, page.file));
-    res.writeHead(200, {
-      "Content-Type": page.type,
-      "Content-Security-Policy": CSP,
-      "Cache-Control": "no-cache",
-    });
-    res.end(req.method === "HEAD" ? undefined : body);
-    return;
+    const file = await webFile(page.file);
+    res.setHeader("Content-Security-Policy", CSP);
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("ETag", file.etag);
+    if (req.headers["if-none-match"]?.split(/,\s*/).includes(file.etag)) {
+      res.setHeader("Vary", "Accept-Encoding");
+      res.writeHead(304).end();
+      return;
+    }
+    // Compressed once and kept, so as small as it gets. PNG files are compressed already.
+    return send(req, res, 200, page.type, file.body, page.type === "image/png" ? undefined : (coding) => (file.packed[coding] ??= pack(coding, file.body, 11)));
   }
   // The pages link /favicon.svg; browsers and tools that still ask for /favicon.ico get an empty
   // answer instead of a 404 in their console.
@@ -95,12 +103,12 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
   try {
     if (url.pathname === "/api/stops") {
       const q = url.searchParams.get("q") ?? "";
-      json(res, 200, q.trim() ? await planner.stops(q, url.searchParams.get("date") ?? undefined) : []);
-      return;
+      return await json(req, res, 200, q.trim() ? await planner.stops(q, url.searchParams.get("date") ?? undefined) : []);
     }
     if (url.pathname === "/api/departures") {
       const p = url.searchParams;
-      json(
+      return await json(
+        req,
         res,
         200,
         await planner.departures({
@@ -111,15 +119,14 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           window: number(p.get("window"), "window"),
         }, signal),
       );
-      return;
     }
     if (url.pathname === "/api/feed") {
-      json(res, 200, await planner.feed());
-      return;
+      return await json(req, res, 200, await planner.feed());
     }
     if (url.pathname === "/api/plan") {
       const p = url.searchParams;
-      json(
+      return await json(
+        req,
         res,
         200,
         await planner.plan({
@@ -136,29 +143,24 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           later: number(p.get("later"), "later"),
         }, signal),
       );
-      return;
     }
   } catch (e) {
     if (e instanceof RequestError) {
-      json(res, 400, { error: e.message, suggestions: e.suggestions });
-      return;
+      return json(req, res, 400, { error: e.message, suggestions: e.suggestions });
     }
     if (e instanceof TimeError) {
-      json(res, 400, { error: e.message, suggestions: [] });
-      return;
+      return json(req, res, 400, { error: e.message, suggestions: [] });
     }
     if (e instanceof BusyError) {
       res.setHeader("Retry-After", String(e.retryAfterSeconds));
-      json(res, 503, { error: e.message });
-      return;
+      return json(req, res, 503, { error: e.message });
     }
     if (e instanceof FeedError) {
-      json(res, 503, { error: `the timetable can't be loaded: ${e.message}` });
-      return;
+      return json(req, res, 503, { error: `the timetable can't be loaded: ${e.message}` });
     }
     throw e;
   }
-  json(res, 404, { error: "not found" });
+  return json(req, res, 404, { error: "not found" });
 }
 
 function number(text: string | null, name: string): number | undefined {
@@ -172,7 +174,74 @@ function flag(text: string | null): boolean {
   return text === "1" || text === "true";
 }
 
-function json(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
+function json(req: IncomingMessage, res: ServerResponse, status: number, body: unknown): Promise<void> {
+  res.setHeader("Cache-Control", "no-store");
+  const text = Buffer.from(JSON.stringify(body));
+  // Brotli at 4 takes about as long as gzip and leaves a third of it: journeys repeat each other.
+  return send(req, res, status, "application/json; charset=utf-8", text, (coding) => pack(coding, text, 4));
+}
+
+type Coding = "br" | "gzip";
+
+/** Off this thread, so a large answer doesn't hold up the others. */
+function pack(coding: Coding, body: Buffer, quality: number): Promise<Buffer> {
+  if (coding === "gzip") return promisify(gzip)(body);
+  return promisify(brotliCompress)(body, {
+    params: { [constants.BROTLI_PARAM_QUALITY]: quality, [constants.BROTLI_PARAM_SIZE_HINT]: body.length },
+  });
+}
+
+/** Less than this fits one packet either way. */
+const WORTH_PACKING = 1400;
+
+/** `packed` gives the body compressed; without it, it is sent as it is. */
+async function send(
+  req: IncomingMessage,
+  res: ServerResponse,
+  status: number,
+  type: string,
+  body: Buffer,
+  packed?: (coding: Coding) => Promise<Buffer>,
+): Promise<void> {
+  res.setHeader("Content-Type", type);
+  if (packed && body.length >= WORTH_PACKING) {
+    res.setHeader("Vary", "Accept-Encoding");
+    const coding = codingFor(req.headers["accept-encoding"]);
+    if (coding) {
+      body = await packed(coding);
+      res.setHeader("Content-Encoding", coding);
+    }
+  }
+  res.writeHead(status, { "Content-Length": body.length });
+  res.end(req.method === "HEAD" ? undefined : body);
+}
+
+/** The best of ours the browser takes ("gzip, deflate, br;q=0.5"), if any. */
+function codingFor(accepted: string | string[] | undefined): Coding | undefined {
+  const takes = String(accepted ?? "").toLowerCase().split(",").map((part) => part.split(";").map((s) => s.trim()));
+  return (["br", "gzip"] as const).find((coding) => takes.some(([name, q]) => name === coding && !/^q=0(\.0*)?$/.test(q ?? "")));
+}
+
+interface WebFile {
+  readonly version: string;
+  readonly body: Buffer;
+  readonly etag: string;
+  readonly packed: Partial<Record<Coding, Promise<Buffer>>>;
+}
+
+const webFiles = new Map<string, WebFile>();
+
+/** A file of web/, read again only when it has changed. */
+async function webFile(name: string): Promise<WebFile> {
+  const path = join(WEB_DIR, name);
+  const { size, mtimeMs } = await stat(path);
+  const version = `${size} ${mtimeMs}`;
+  let file = webFiles.get(name);
+  if (file?.version !== version) {
+    const body = await readFile(path);
+    // Weak: the same for the file compressed and not.
+    file = { version, body, etag: `W/"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`, packed: {} };
+    webFiles.set(name, file);
+  }
+  return file;
 }
