@@ -93,13 +93,13 @@ form {
 .stops label[for="from"] {
   grid-area: from-label;
 }
-#from {
+.stops #from {
   grid-area: from;
 }
 .stops label[for="to"] {
   grid-area: to-label;
 }
-#to {
+.stops #to {
   grid-area: to;
 }
 .swap {
@@ -194,7 +194,7 @@ button {
   color: var(--text);
 }
 
-input:not([type="checkbox"]),
+input:not([type="checkbox"], [type="range"]),
 select {
   background: var(--bg);
   border: 1px solid var(--border);
@@ -563,6 +563,107 @@ select:focus-visible,
   margin-bottom: 6px;
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* Reach: how far one gets. */
+.reach form .optional {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* The slider is with the map, so that on a phone both are in view while it moves. */
+.reach .around {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.reach .around .map {
+  flex: 1;
+}
+.reach .slider {
+  padding: 10px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+.reach .slider output {
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.reach input[type="range"] {
+  width: 100%;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  accent-color: var(--accent);
+}
+.legend {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.legend i {
+  display: block;
+  height: 10px;
+}
+.legend li.off {
+  opacity: 0.35;
+}
+.answer h2 {
+  margin: 18px 0 6px;
+  font-size: 1rem;
+}
+.answer p {
+  margin: 6px 0;
+}
+.answer ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.answer li button {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 6px 0;
+  background: none;
+  text-align: left;
+}
+.answer li button:hover span:first-child {
+  color: var(--accent);
+  text-decoration: underline;
+}
+.answer li button span:last-child {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+/* The map under the colours is grey, so that they are the only ones. */
+.reach .leaflet-tile-pane .base {
+  filter: grayscale(1);
+}
+.leaflet-tile-pane .field {
+  mix-blend-mode: multiply;
+}
+.reach .leaflet-container {
+  cursor: pointer;
+}
+.point-popup p {
+  margin: 4px 0;
 }
 
 /* The departures board: one column, like the board at a stop. */

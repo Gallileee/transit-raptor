@@ -126,7 +126,14 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    listed too (`passed`, with arrival times): small dots in the line's colour on the map, and
    "5 stops in between" under the ride, which opens to the list. Stops the vehicle only drives
    past (no pickup and no drop-off in `stop_times.txt`) are left out.
-10. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
+10. **Reach** (`reach.ts`, `web/reach-field.js`): how far one gets from a stop. RAPTOR finds the earliest
+   arrival everywhere anyway, so this is one search with no destination, run for each minute of an hour from the last
+   to the first with the labels kept. A stop's *typical* time is one at least half of those minutes keep to, waiting
+   included: from one certain minute, a bus that has just left makes a suburb look an hour away. The page works out the
+   ground between the stops itself, as the soonest stop plus up to 15 minutes on foot from it, tile by tile, so its
+   slider asks the server for nothing. For two people a place's time is that of the one who takes longer. Checked against
+   ordinary searches on PID: 170,000 pairs of stop and minute, none different.
+11. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
    without case, diacritics or punctuation; a unique prefix also works.
 
 ## On real data
@@ -287,6 +294,15 @@ keeps the three most recently used dates in memory, and serves:
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
+- `/reach?from=NAME[&with=NAME]`: how far one gets, or where two can meet:
+
+  ![Everywhere within 45 minutes of Anděl on a weekday morning, in three colours, and what a press on the map says](docs/reach.jpg)
+
+- `GET /api/reach?from=[&date=][&time=HH:MM][&window=60][&within=60][&maxTransfers=4][&stepFree=1]`: every stop reached
+  within `within` minutes (1 to 120), setting off at any minute of the `window` after `time` (0 to 120; 0 is at `time`
+  itself). Each of `stops` has `id`, `name`, `lat`, `lon` and, in seconds from setting off, `best`, `typical`
+  and `worst` (null when some minute takes longer than `within`); a stop that fewer than half of the minutes reach in time is left out.
+  `walk` is how the page goes on from them on foot.
 - `GET /api/stops?q=TEXT[&date=]`: stop names for the suggestions.
 - `/departures?stop=NAME`: a departures board, like the one at a stop: time, minutes to go,
   line (in its colour), direction and platform for every platform of the stop. It asks again
@@ -443,7 +459,7 @@ progress). `e2e/live-while-open.e2e.ts`: delays that change while the page is op
 since and running after all, a server or a source that stops answering. `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
 instead", a journey that leaves (or turns out to be late) while the page is open, and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
 timetable's end, with a failed and an overtaken request. `e2e/trips.e2e.ts`: "Your trips", by
-keyboard too. `e2e/install.e2e.ts`: the browser's own
+keyboard too. `e2e/reach.e2e.ts`: the coloured areas, the slider, a press on the map, two people. `e2e/install.e2e.ts`: the browser's own
 check that the pages can be installed, and that no launcher's shape cuts the maskable icon's drawing.
 It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any
@@ -503,6 +519,8 @@ chained-walk bug of 14 Nov (31 of 1,000 journeys differ from before the fix, and
   flag a change at risk, but don't change which journeys are found. A delay is taken to last to
   where one gets off.
 - No fares.
+- Reach goes by the timetable, without live delays, and walks as the crow flies with a detour factor: over a river
+  without a bridge too. It counts trips of the date searched, so late in the evening the next date's are missing.
 - The two nights the clocks change. GTFS measures times from "noon minus 12 h", which on those
   days is 23:00 (March) or 01:00 (October) by the clock. Every time shown (pages, API, CLI) is
   converted to what the clock reads, and a time typed in is read off the clock, so on 25 Oct a

@@ -1,5 +1,27 @@
 # Progress log
 
+## 2026-12-29: how far one gets, and where two can meet
+
+Why: what was left of the next steps was small, and the planner could only answer "from A to B". RAPTOR knows the
+time to everywhere; one search threw the rest away.
+
+Done (plan: docs/plans/2026-12-29-reach.md): reach.ts (one search for all stops, each minute of an hour), `/api/reach`,
+the page `/reach` with web/reach-field.js (the time to any point of the map).
+
+Verified: typecheck; 452 unit tests, random networks against a search written another way among them; build; 122 e2e
+(Edge). On PID, 22 Dec, against `once` for each minute: 170,000 pairs of stop and minute, step-free too, none different.
+1440 and 375 px, light and dark. Moving the slider takes about 40 ms at 1920 px.
+
+An independent tester found no wrong time in 1.46 million, but eight faults of the page, all fixed: "How long to" left out the
+walk from another stop that the map counts (1,366 of 7,244 stops from Anděl); the map's colour was too early in a strip beyond a
+fast stop's longest walk; an older answer about a stop replaced a newer one; a link with a garbage date; spellings of
+one name; a second search by itself while the feed was slow; no way on from a place to meet by keyboard; nothing said without Leaflet.
+
+Next steps:
+1. Being there *by* a time ("where can I live and be at work by nine?"): the mirror of arrive-by.ts has it.
+2. Walks along streets, not as the crow flies: needs OpenStreetMap's footpaths, a much larger download.
+3. On a phone the line about a cancelled ride can be above what is in view: say it on the way too.
+
 ## 2026-12-28: a window's search follows only what can still be in time
 
 Why: in a profile of `/api/plan` 80% of the CPU is `Search.run`. From a busy stop an hour has about 1,400

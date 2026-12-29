@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reach · transit-raptor</title>
+    <meta name="description" content="How far one gets from a stop on Prague's PID timetable, and where two can meet." />
+    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#12161c" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css"
+      integrity="sha512-Zcn6bjR/8RZbLEpLIeOwNtzREBAJnUKESxces60Mpoj+2okopSAcSUIUOseddDm0cxnGQzxIR7vJgsLZbdLE3w=="
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+    />
+    <link rel="stylesheet" href="/style.css" />
+    <script
+      src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"
+      integrity="sha512-BwHfrr4c9kmRkLw6iXFdzcdWV/PGkVgiIyIWLLlTSXzWQzxuSg4DiQUCpauz/EWjgk5TYQqX/kvn9pG1NpYfqg=="
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+      defer
+    ></script>
+    <script src="/reach.js" type="module"></script>
+  </head>
+  <body>
+    <main class="layout reach">
+      <section class="panel" aria-labelledby="title">
+        <header>
+          <nav class="nav" aria-label="Pages"><a href="/">Journeys</a> · <a href="/departures">Departures</a> · <strong>Reach</strong></nav>
+          <h1 id="title">How far can I get?</h1>
+          <p class="lead">Everywhere within a time by public transport and on foot, or where two people can meet.</p>
+        </header>
+
+        <form id="search" autocomplete="off">
+          <label>From <input id="from" name="from" list="from-list" placeholder="e.g. Anděl" required /></label>
+          <datalist id="from-list"></datalist>
+          <label
+            ><span>Meeting someone from <span class="optional">(optional)</span></span>
+            <input id="with" name="with" list="with-list" placeholder="e.g. Letňany"
+          /></label>
+          <datalist id="with-list"></datalist>
+          <div class="row">
+            <label>Date <input type="date" id="date" name="date" required /></label>
+            <label>Time <input type="time" id="time" name="time" required /></label>
+          </div>
+          <div class="row">
+            <label
+              >Setting off
+              <select id="window" name="window">
+                <option value="60" selected>some time in the hour after</option>
+                <option value="0">at just that time</option>
+              </select>
+            </label>
+            <label class="check" title="No stairs or escalators; vehicles that can take a wheelchair"
+              ><input type="checkbox" id="stepFree" name="stepFree" /> step-free</label
+            >
+          </div>
+          <button type="submit" class="primary">Show on map</button>
+        </form>
+
+        <p id="status" role="status" aria-live="polite"></p>
+        <p id="notice" class="notice" hidden></p>
+        <div id="suggestions" class="suggestions" hidden></div>
+        <div id="answer" class="answer" hidden>
+          <section id="meeting" hidden>
+            <h2>Best places to meet</h2>
+            <ol id="places"></ol>
+          </section>
+          <h2 id="how-long">How long to…</h2>
+          <form id="lookup" autocomplete="off">
+            <div class="row">
+              <label class="grow">Stop <input id="to" list="to-list" required /></label>
+              <datalist id="to-list"></datalist>
+              <button type="submit">Tell me</button>
+            </div>
+          </form>
+          <p id="told" role="status" aria-live="polite"></p>
+          <p class="lead">Or press any place on the map.</p>
+        </div>
+      </section>
+
+      <div class="around">
+        <div class="slider">
+          <label for="within"><span>Within <output id="within-text" for="within">30 min</output></span></label>
+          <input type="range" id="within" min="0" max="90" step="5" value="30" />
+          <ol id="legend" class="legend" aria-label="Colours, by minutes from setting off"></ol>
+        </div>
+        <section id="map" class="map" aria-label="Map of the places within the time"></section>
+      </div>
+    </main>
+    <footer class="footer">
+      Timetable: <a href="https://pid.cz/o-systemu/opendata/">PID / ROPID</a>, CC BY 4.0<span id="feed"></span> ·
+      <a href="https://github.com/Gallileee/transit-raptor">source</a>
+    </footer>
+  </body>
+</html>

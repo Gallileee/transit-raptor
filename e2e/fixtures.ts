@@ -23,7 +23,7 @@ export const test = base.extend<{ problems: string[] }>({
       // A 400 from the API is an answer the pages show (an unknown stop); the browser still logs it.
       const answered = new Set<string>();
       page.on("response", (response) => {
-        if (response.status() === 400 && ["/api/plan", "/api/departures"].includes(new URL(response.url()).pathname)) {
+        if (response.status() === 400 && ["/api/plan", "/api/departures", "/api/reach"].includes(new URL(response.url()).pathname)) {
           answered.add(response.url());
         }
       });

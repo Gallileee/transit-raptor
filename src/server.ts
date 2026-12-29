@@ -4,8 +4,10 @@
  *   GET /api/stops?q=andel[&date=YYYY-MM-DD]          -> ["Anděl"]
  *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
+ *   GET /api/reach?from=[&date=][&time=HH:MM][&window=MIN][&within=MIN][&maxTransfers=N][&stepFree=1]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
- *   GET /, /app.js, /clock.js, /trips.js, /style.css, /departures, /departures.js -> the pages
+ *   GET /, /app.js, /clock.js, /trips.js, /style.css, /departures, /departures.js,
+ *       /reach, /reach.js, /reach-field.js -> the pages
  *   GET /icon-192.png, /icon-512.png, /icon-maskable-512.png -> the manifest's icons, for installing
  *   GET /favicon.svg, /manifest.webmanifest -> the icon and the web app manifest; /favicon.ico -> 204
  *
@@ -37,6 +39,9 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/style.css": { file: "style.css", type: "text/css; charset=utf-8" },
   "/departures": { file: "departures.html", type: "text/html; charset=utf-8" },
   "/departures.js": { file: "departures.js", type: "text/javascript; charset=utf-8" },
+  "/reach": { file: "reach.html", type: "text/html; charset=utf-8" },
+  "/reach.js": { file: "reach.js", type: "text/javascript; charset=utf-8" },
+  "/reach-field.js": { file: "reach-field.js", type: "text/javascript; charset=utf-8" },
   "/favicon.svg": { file: "favicon.svg", type: "image/svg+xml" },
   "/icon-192.png": { file: "icon-192.png", type: "image/png" },
   "/icon-512.png": { file: "icon-512.png", type: "image/png" },
@@ -117,6 +122,23 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
           time: p.get("time") || undefined,
           limit: number(p.get("limit"), "limit"),
           window: number(p.get("window"), "window"),
+        }, signal),
+      );
+    }
+    if (url.pathname === "/api/reach") {
+      const p = url.searchParams;
+      return await json(
+        req,
+        res,
+        200,
+        await planner.reach({
+          from: p.get("from") ?? "",
+          date: p.get("date") || undefined,
+          time: p.get("time") || undefined,
+          window: number(p.get("window"), "window"),
+          within: number(p.get("within"), "within"),
+          maxTransfers: number(p.get("maxTransfers"), "maxTransfers"),
+          stepFree: flag(p.get("stepFree")),
         }, signal),
       );
     }
