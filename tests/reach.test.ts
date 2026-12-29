@@ -57,10 +57,55 @@ describe("Planner.reach", () => {
     [{ window: -1 }, "window must be a whole number of minutes from 0 to 120"],
     [{ window: 121 }, "window must be a whole number of minutes from 0 to 120"],
     [{ maxTransfers: 11 }, "maxTransfers must be a whole number from 0 to 10"],
-    [{ from: "" }, "from is required"],
+    [{ from: "" }, "from or to is required"],
     [{ from: "nowhere" }, 'from: no stop called "nowhere"'],
   ])("refuses %j", async (wrong, message) => {
     await expect(planner.reach({ ...AT, ...wrong })).rejects.toThrow(message);
+  });
+});
+
+describe("Planner.reach to a place", () => {
+  const BY = { to: "delta", date: "2026-11-10", time: "08:15" };
+
+  it("gives the time from every stop, from leaving it until the deadline", async () => {
+    const answer = await planner.reach({ ...BY, window: 0, within: 40 });
+    expect(answer).toMatchObject({ from: null, to: "Delta, Náměstí", date: "2026-11-10", time: "08:15", window: 0 });
+    const minutes = Object.fromEntries(answer.stops.map((s) => [s.id, s.typical / 60]));
+    // Tram 1 leaves A at 08:00 for bus 200, which is at D at 08:15.
+    expect(minutes).toMatchObject({ D: 0, A: 15 });
+    expect(answer.stops.map((s) => s.id)).not.toContain("E");
+  });
+
+  it("agrees with the journeys by arrival", async () => {
+    for (const time of ["08:15", "08:30", "09:00"]) {
+      const { stops } = await planner.reach({ ...BY, time, window: 0, within: 120 });
+      const { journeys } = await planner.plan({ from: "Alpha", to: "Delta", date: BY.date, time, arriveBy: true, window: 0 });
+      const minute = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+      const least = Math.min(...stops.filter((s) => s.name === "Alpha").map((s) => s.typical));
+      expect(least / 60, time).toBe(minute(time) - Math.max(...journeys.map((j) => minute(j.departure))));
+    }
+  });
+
+  it("counts the window back from the time", async () => {
+    const { stops } = await planner.reach({ ...BY, window: 5, within: 60 });
+    const a = stops.filter((s) => s.name === "Alpha");
+    const each = await Promise.all(["08:11", "08:12", "08:13", "08:14", "08:15"].map((time) => planner.reach({ ...BY, time, window: 0, within: 60 })));
+    const times = each.map(({ stops }) => stops.find((s) => s.id === "A")?.typical ?? Infinity).sort((x, y) => x - y);
+    expect(a[0]?.typical ?? Infinity).toBe(times[2]);
+  });
+
+  it("shortly after midnight goes by the evening's timetable", async () => {
+    expect(await planner.reach({ ...BY, time: "00:20" })).toMatchObject({ date: "2026-11-09" });
+    expect(await planner.reach({ from: "alpha", date: BY.date, time: "00:20" })).toMatchObject({ date: "2026-11-10", from: "Alpha", to: null });
+  });
+
+  it.each([
+    [{ to: "" }, "from or to is required"],
+    [{ from: "alpha" }, "give from or to, not both"],
+    [{ to: "nowhere" }, 'to: no stop called "nowhere"'],
+    [{ time: undefined }, "time is required with to"],
+  ])("refuses %j", async (wrong, message) => {
+    await expect(planner.reach({ ...BY, ...wrong })).rejects.toThrow(message);
   });
 });
 
@@ -79,6 +124,13 @@ describe("GET /api/reach", () => {
     const body = (await response.json()) as any;
     expect([body.window, body.within, body.stepFree]).toEqual([0, 20, true]);
     expect(body.stops.map((s: any) => s.id)).toEqual(["A", "C"]);
+  });
+
+  it("takes to instead of from", async () => {
+    const body = (await (await fetch(`${base}/api/reach?to=delta&date=2026-11-10&time=08:15&window=0&within=20`)).json()) as any;
+    expect([body.from, body.to]).toEqual([null, "Delta, Náměstí"]);
+    expect(body.stops.map((s: any) => s.id)).toContain("A");
+    expect((await fetch(`${base}/api/reach?from=alpha&to=delta&time=08:15`)).status).toBe(400);
   });
 
   it("says what is wrong", async () => {

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { earlierJourneys, laterJourneys } from "../src/around.js";
-import { arriveBy } from "../src/arrive-by.js";
+import { arriveBy, reachBy } from "../src/arrive-by.js";
 import { leastTo, MAX_KNOWN } from "../src/bounds.js";
 import type { Feed, Stop, Trip } from "../src/gtfs.js";
 import { departureTimes, type Journey, once, profile, Search } from "../src/raptor.js";
@@ -285,6 +285,40 @@ describe("random networks", { timeout: 30_000 }, () => {
       }
     }
     expect(Math.min(...Object.values(seen))).toBeGreaterThan(50);
+  });
+
+  it("from how far one gets there by a time: the best, the usual and the worst from every stop, over the minutes of a window", () => {
+    const pick = random(11);
+    const seen = { some: 0, all: 0, never: 0 };
+    for (let round = 0; round < 100; round++) {
+      const tt = network(pick);
+      const n = tt.feed.stops.length;
+      const to = [pick(n)];
+      if (pick(3) === 0) to.push(pick(n));
+      const minutes = pick(4) === 0 ? 0 : 1 + pick(30);
+      const within = 60 * (5 + pick(60));
+      const by = TEN + 30 * 60 + pick(90 * 60);
+      const maxTransfers = pick(MAX_TRANSFERS + 1);
+      const found = new Map(reachBy(tt, { to, by, minutes, within, maxTransfers }).map((r) => [r.stop, r]));
+      for (let from = 0; from < n; from++) {
+        // One leaves for a trip, or walks all the way: [when, when there].
+        const ways = [{ to: from, seconds: 0 }, ...tt.footpaths[from]!]
+          .flatMap((walk) => tt.feed.trips.flatMap((t) => [...t.stops].flatMap((s, i) => (s === walk.to ? [t.departures[i]! - walk.seconds] : []))))
+          .map((at) => [at, Math.min(...to.map((t) => reference(tt, from, t, at)[maxTransfers]!))] as const);
+        const onFoot = Math.min(...to.map((t) => (t === from ? 0 : (tt.footpaths[from]!.find((f) => f.to === t)?.seconds ?? Infinity))));
+        const times = Array.from({ length: Math.max(1, minutes) }, (_, m) => {
+          const deadline = by - 60 * m;
+          const least = Math.min(onFoot, ...ways.filter(([, there]) => there <= deadline).map(([at]) => deadline - at));
+          return least <= within ? least : Infinity;
+        }).sort((a, b) => a - b);
+        const typical = times[Math.ceil(times.length / 2) - 1]!;
+        const worst = times.at(-1)!;
+        const expected = typical === Infinity ? undefined : { stop: from, best: times[0], typical, worst: worst === Infinity ? null : worst };
+        expect(found.get(from), `network ${round}, ${from} -> ${to} by ${by}, ${minutes} min, within ${within}`).toEqual(expected);
+        seen[typical === Infinity ? "never" : worst === Infinity ? "some" : "all"]++;
+      }
+    }
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(30);
   });
 
   it("keeps the least times of the destinations used last, not of all", () => {
