@@ -157,3 +157,62 @@ test("step-free is asked for and kept in the link", async ({ page }) => {
   await page.locator("#to").press("Enter");
   await expect(page.locator("#told").getByRole("link")).toHaveAttribute("href", /stepFree=1/);
 });
+
+test("a newer question about a stop isn't answered by an older one", async ({ page }) => {
+  await open(page, { from: "Alpha" });
+  await expect(status(page)).toContainText("within 30 min.");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/api\/stops\?q=Echo/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const to = page.locator("#to");
+  await to.fill("Echo");
+  await to.press("Enter");
+  await to.fill("Charlie");
+  await to.press("Enter");
+  await expect(page.locator("#told")).toContainText("to Charlie");
+  const answered = page.waitForResponse(/api\/stops\?q=Echo/);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(page.locator("#told")).toContainText("to Charlie");
+  await expect(to).toHaveValue("Charlie");
+});
+
+test("a link with a date, time or slider that is none searches from now", async ({ page }) => {
+  await page.goto("/reach?from=Alpha&date=garbage&time=zz&within=abc");
+  await expect(status(page)).toHaveText(/setting off in the hour after \d\d:\d\d: \d+ stops? usually within 30 min\.$/);
+  await expect(page.locator("#date")).toHaveValue(/^\d{4}-\d\d-\d\d$/);
+  await expect(page).toHaveURL(/date=\d{4}-\d\d-\d\d&time=\d\d%3A\d\d/);
+});
+
+test("the search of the link doesn't come after one made meanwhile", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/api\/feed/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/reach?from=Alpha");
+  await page.locator("#from").fill("Charlie");
+  await page.getByRole("button", { name: "Show on map" }).click();
+  await expect(status(page)).toContainText("From Charlie");
+  await page.locator("#from").fill("fox");
+  const answered = page.waitForResponse(/api\/feed/);
+  release();
+  await answered;
+  await page.waitForTimeout(200);
+  await expect(status(page)).toContainText("From Charlie");
+});
+
+test("a place to meet chosen by keyboard: on to its details, and back when they close", async ({ page }) => {
+  await open(page, { from: "Alpha", with: "Charlie" });
+  const first = page.locator("#places button").first();
+  await first.press("Enter");
+  await expect(page.locator(".point-popup")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(popup(page)).toHaveCount(0);
+  await expect(first).toBeFocused();
+});

@@ -3,14 +3,20 @@
 // the map and "How long to" are answered here from those. Everything is written with textContent, never as HTML.
 
 import { clockIn } from "./clock.js";
-import { BANDS, later, meetingPlaces, paint, prepare, tileTimes, timeAt } from "./reach-field.js";
+import { BANDS, later, meetingPlaces, nameKey, paint, prepare, tileTimes, timeAt } from "./reach-field.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("search");
 const slider = $("within");
 const LONGEST = Number(slider.max);
-/** Pixels between the points a tile's times are worked out at. */
-const STEP = 4;
+/** Pixels between the points a tile's times are worked out at: closer far out, where the walks are small. */
+const stepAt = (zoom) => (zoom < 12 ? 2 : 4);
+
+// The rest needs the map: say so rather than do nothing.
+if (!window.L) {
+  $("status").textContent = "The map can't be loaded. Check the connection and open the page again.";
+  $("status").classList.add("error");
+}
 
 const map = L.map("map").setView([50.0835, 14.4341], 11);
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -49,7 +55,8 @@ const Field = L.GridLayer.extend({
     const canvas = el("canvas");
     canvas.width = canvas.height = this.getTileSize().x;
     if (shown) {
-      this.live.set(canvas, shown.people.map(({ area }) => tileTimes(area, coords, STEP)).reduce(later));
+      const step = stepAt(coords.z);
+      this.live.set(canvas, { step, times: shown.people.map(({ area }) => tileTimes(area, coords, step)).reduce(later) });
       this.colour(canvas);
     }
     return canvas;
@@ -57,7 +64,8 @@ const Field = L.GridLayer.extend({
   colour(canvas) {
     const context = canvas.getContext("2d");
     const image = context.createImageData(canvas.width, canvas.height);
-    paint(this.live.get(canvas), STEP, within() * 60, image.data, canvas.width);
+    const { step, times } = this.live.get(canvas);
+    paint(times, step, within() * 60, image.data, canvas.width);
     context.putImageData(image, 0, 0);
   },
   recolour() {
@@ -109,11 +117,11 @@ const params = new URLSearchParams(location.search);
 for (const name of ["from", "with", "date", "time", "window"]) {
   if (!params.get(name)) continue;
   $(name).value = params.get(name);
-  setByHand.add(name);
+  if ($(name).value) setByHand.add(name); // a date or time the field takes
 }
 if (!$("window").value) $("window").value = "60"; // not one of the choices
 $("stepFree").checked = params.get("stepFree") === "1";
-if (params.get("within")) slider.value = params.get("within");
+if (Number(params.get("within")) > 0) slider.value = params.get("within");
 showWithin();
 defaultWhen(undefined);
 
@@ -157,7 +165,10 @@ function showUrl() {
 /** Stops the questions asked before, so that an old answer never replaces a newer one. */
 let asking = new AbortController();
 
+let searched = false;
+
 async function search() {
+  searched = true;
   asking.abort();
   asking = new AbortController();
   const { signal } = asking;
@@ -226,7 +237,7 @@ const count = (n) => `${n.toLocaleString("en-GB")} stop${n === 1 ? "" : "s"}`;
 function showStatus() {
   const { people, query } = shown;
   const limit = within() * 60;
-  const [first, second] = people.map(({ area }) => new Map(area.places.map((s) => [s.id, s.typical])));
+  const [first, second] = people.map(({ area }) => new Map(area.places.map((s) => [s.id, s.there])));
   const both = [...first].filter(([id, t]) => Math.max(t, second ? (second.get(id) ?? Infinity) : 0) <= limit).length;
   const when = query.window === "0" ? `at ${query.time}` : `in the hour after ${query.time}`;
   const kind = query.stepFree ? " step-free" : "";
@@ -285,7 +296,7 @@ function fit() {
   if (others.length === 0 && reached.length > 0) {
     // Not to the few stops far out along a railway: most of the map would be empty.
     const start = L.latLng(reached[0]);
-    const points = first.filter((s) => s.typical <= limit).map((s) => L.latLng(s.lat, s.lon)).sort((a, b) => start.distanceTo(a) - start.distanceTo(b));
+    const points = first.filter((s) => s.there <= limit).map((s) => L.latLng(s.lat, s.lon)).sort((a, b) => start.distanceTo(a) - start.distanceTo(b));
     reached = points.slice(0, Math.ceil(points.length * 0.97));
   }
   if (reached.length > 0) map.fitBounds(L.latLngBounds(reached), { padding: [30, 30], maxZoom: 15, animate: false });
@@ -309,7 +320,8 @@ function openPoint(at) {
     if (!lead) box.append(el("strong", "", `About ${minutes(time.seconds)}`));
     box.append(wayThere(person, time, lead));
   });
-  L.popup({ maxWidth: 260 }).setLatLng(at).setContent(box).openOn(map);
+  const popup = L.popup({ maxWidth: 260 }).setLatLng(at).setContent(box).openOn(map);
+  return { box, popup };
 }
 
 /** "24 min to X (20 min at best, 31 min at worst), then 3 min on foot", and a link to the journeys. */
@@ -348,10 +360,19 @@ function showPlaces() {
       const button = el("button");
       button.type = "button";
       button.append(el("span", "", name), el("span", "", times.map(minutes).join(" and ")));
-      button.addEventListener("click", () => {
+      button.addEventListener("click", ({ detail }) => {
         map.setView([lat, lon], Math.max(map.getZoom(), 14), { animate: false });
-        openPoint(L.latLng(lat, lon));
+        const { box, popup } = openPoint(L.latLng(lat, lon));
         $("map").scrollIntoView({ block: "nearest" });
+        if (detail > 0) return;
+        // By keyboard: on to what the popup says and its links, and back here when it closes.
+        box.tabIndex = -1;
+        box.focus();
+        box.addEventListener("keydown", ({ key }) => key === "Escape" && map.closePopup(popup));
+        popup.on("remove", () => {
+          const at = document.activeElement;
+          if (at === document.body || popup.getElement()?.contains(at)) button.focus();
+        });
       });
       item.append(button);
       return item;
@@ -360,18 +381,20 @@ function showPlaces() {
   if (places.length === 0) $("places").append(el("li", "", `Nowhere that both reach within ${LONGEST} min.`));
 }
 
+let lookups = 0;
 $("lookup").addEventListener("submit", async (event) => {
   event.preventDefault();
+  const lookup = ++lookups;
   const told = $("told");
   const answer = shown;
   let names;
   try {
     names = await stopNames($("to").value);
   } catch {
-    told.textContent = "The server can't be reached. Try again.";
+    if (lookup === lookups) told.textContent = "The server can't be reached. Try again.";
     return;
   }
-  if (shown !== answer || !shown) return;
+  if (lookup !== lookups || shown !== answer || !shown) return;
   if (names.length !== 1) {
     told.textContent = names.length === 0 ? `No stop is called "${$("to").value}".` : `Which one? ${names.join(", ")}.`;
     return;
@@ -380,10 +403,13 @@ $("lookup").addEventListener("submit", async (event) => {
   $("to").value = name;
   told.replaceChildren(
     ...shown.people.flatMap((person) => {
-      const stop = person.area.places.filter((s) => s.name === name).reduce((a, b) => (a && a.typical <= b.typical ? a : b), undefined);
+      const key = nameKey(name);
+      const stop = person.area.places.filter((s) => nameKey(s.name) === key).reduce((a, b) => (a && a.there <= b.there ? a : b), undefined);
       const lead = `From ${person.name} to ${name}: `;
       if (!stop) return [`${lead}more than ${LONGEST} min. `, journeysLink(person, name), ". "];
-      return [`${lead}${minutes(stop.typical)}${range(stop)}. `, journeysLink(person, name), ". "];
+      const time = timeAt(person.area, stop.lat, stop.lon); // as a press on the map there says
+      if (nameKey(time.stop.name) !== key) return [wayThere(person, time, `${lead}${minutes(time.seconds)}. `)];
+      return [`${lead}${minutes(time.seconds)}${range(time.stop)}. `, journeysLink(person, name), ". "];
     }),
   );
 });
@@ -415,6 +441,6 @@ const feedAsked = fetch("/api/feed")
   .catch(() => {}); // the search says what is wrong
 
 if (params.get("from")) {
-  if (params.get("date") && params.get("time")) search();
-  else feedAsked.then(search);
+  if (setByHand.has("date") && setByHand.has("time")) search();
+  else feedAsked.then(() => searched || search()); // not over a search made meanwhile
 }

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAppServer } from "../src/server.js";
 import { Planner } from "../src/service.js";
-import { BANDS, bandOf, later, meetingPlaces, paint, prepare, tileTimes, timeAt } from "../web/reach-field.js";
+import { normalize } from "../src/stops.js";
+import { BANDS, bandOf, later, meetingPlaces, nameKey, paint, prepare, tileTimes, timeAt } from "../web/reach-field.js";
 
 const MINI = join(import.meta.dirname, "fixtures", "mini");
 const planner = new Planner(MINI, () => new Date(2026, 10, 10, 7, 58));
@@ -160,8 +161,48 @@ describe("times between the stops", () => {
     expect(alphas(90 * 60, later(tile, other)).at(1).slice(0, 3)).toEqual(BANDS[2]!.color);
   });
 
+  it("a stop's own time is what the map says there: getting off elsewhere and walking on may be sooner", () => {
+    const late = stop("late", 50 + metres(600), 14, 80 * 60);
+    const area = prepare({ stops: [A, late], walk });
+    expect(area.places.map((s) => s.there)).toEqual([0, expect.closeTo(600, 0)]);
+    expect(meetingPlaces(area, area, 5).map((p) => [p.name, Math.round(p.times[0] / 60)])).toEqual([["A", 0], ["late", 10]]);
+  });
+
+  it("just beyond a fast stop's longest walk it is the slow stop's time that counts", () => {
+    // 1 px is about 24.6 m here, so the longest walk ends 36.6 px from A, where the slow stop is.
+    const slow = stop("slow", 50, 14 + metres(900) / Math.cos((50 * Math.PI) / 180), 80 * 60);
+    const area = prepare({ stops: [A, slow], walk });
+    const [z, step] = [12, 2];
+    const world = 256 * 2 ** z;
+    const tile = { x: Math.floor((194 / 360) * 2 ** z), y: 0, z };
+    const sin = Math.sin((50 * Math.PI) / 180);
+    tile.y = Math.floor((0.5 - Math.log((1 + sin) / (1 - sin)) / (4 * Math.PI)) * 2 ** z);
+    const { width, times, margin } = tileTimes(area, tile, step);
+    let compared = 0;
+    for (let row = 0; row < width; row++) {
+      for (let col = 0; col < width; col++) {
+        const lon = ((tile.x * 256 + col * step) / world) * 360 - 180;
+        const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (tile.y * 256 + row * step)) / world))) * 180) / Math.PI;
+        const exact = timeAt(area, lat, lon);
+        const i = row * width + col;
+        if (!exact || Math.abs(exact.walk - 900) < 1 || margin[i]! < 0) continue;
+        expect(Math.abs(times[i]! - exact.seconds), `${col} ${row}`).toBeLessThan(2);
+        compared++;
+      }
+    }
+    expect(compared).toBeGreaterThan(500);
+  });
+
+  it("compares names as the server does", () => {
+    for (const name of ["Kolín,U Nemocnice", "Mělník-Mlazice", "  Náměstí  Míru ", "I. P. Pavlova"]) expect(nameKey(name)).toBe(normalize(name));
+    const [a, b] = [{ ...A, name: "Kolín,U Nemocnice" }, { ...B, name: "Kolín,u nemocnice" }];
+    const area = prepare({ stops: [a, b], walk });
+    expect(meetingPlaces(area, area, 5)).toHaveLength(1);
+  });
+
   it("two can meet where the later one is soonest", () => {
-    const from = (times: Record<string, number>) => prepare({ stops: Object.entries(times).map(([id, t]) => stop(id, 50, 14, t)), walk });
+    const at: Record<string, number> = { home: 50, work: 50.1, half: 50.2, near: 50.3, far: 50.4 }; // too far apart to walk
+    const from = (times: Record<string, number>) => prepare({ stops: Object.entries(times).map(([id, t]) => stop(id, at[id]!, 14, t)), walk });
     const places = meetingPlaces(from({ home: 0, half: 600, near: 300, far: 900 }), from({ work: 0, half: 600, near: 700, far: 600 }), 5);
     expect(places.map((p) => [p.name, p.times])).toEqual([["half", [600, 600]], ["near", [300, 700]], ["far", [900, 600]]]);
   });

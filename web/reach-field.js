@@ -19,17 +19,44 @@ export function bandOf(seconds) {
   return band < 0 ? BANDS.length - 1 : band;
 }
 
-/** An answer of /api/reach, ready for the questions below. */
+/** Whether two spellings are one stop to the server, too ("Kolín,U Nemocnice", "Kolín,u nemocnice"): see src/stops.ts. */
+export function nameKey(name) {
+  return name.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().replace(/[^\p{Letter}\p{Number}]+/gu, " ").trim();
+}
+
+/**
+ * An answer of /api/reach, ready for the questions below. The planner changes on foot only between stops close by, so
+ * getting off elsewhere and walking on can be sooner than a stop's `typical` time: `there` is the time to be at
+ * the stop either way, the same as `timeAt` says for its place on the map.
+ */
 export function prepare({ stops, walk }) {
-  return { walk, places: stops.filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon)) };
+  const area = { walk, places: [], cells: new Map(), cell: (walk.minutes * walk.metresPerMinute) / METRES_PER_DEGREE };
+  for (const s of stops) {
+    if (!Number.isFinite(s.lat) || !Number.isFinite(s.lon)) continue;
+    const place = { ...s, there: s.typical };
+    area.places.push(place);
+    const key = `${Math.floor(s.lat / area.cell)}:${Math.floor(s.lon / area.cell)}`;
+    if (area.cells.has(key)) area.cells.get(key).push(place);
+    else area.cells.set(key, [place]);
+  }
+  for (const place of area.places) place.there = timeAt(area, place.lat, place.lon).seconds;
+  return area;
+}
+
+/** The places near enough to walk from, and some more. */
+function* around({ cells, cell }, lat, lon) {
+  const [y, x] = [Math.floor(lat / cell), Math.floor(lon / cell)];
+  const wide = Math.ceil(1 / Math.cos((lat * Math.PI) / 180)); // a degree of longitude is shorter
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -wide; dx <= wide; dx++) yield* cells.get(`${y + dy}:${x + dx}`) ?? [];
 }
 
 /** How long it takes to a point: `stop` is where one gets off and `walk` the seconds from there. Undefined when too far. */
-export function timeAt({ places, walk }, lat, lon) {
+export function timeAt(area, lat, lon) {
+  const { walk } = area;
   const perSecond = walk.metresPerMinute / 60;
   const squeeze = Math.cos((lat * Math.PI) / 180);
   let best;
-  for (const stop of places) {
+  for (const stop of around(area, lat, lon)) {
     const metres = Math.hypot(stop.lat - lat, (stop.lon - lon) * squeeze) * METRES_PER_DEGREE;
     const onFoot = metres / perSecond;
     if (onFoot > walk.minutes * 60) continue;
@@ -48,12 +75,13 @@ function project(lat, lon, world) {
 /**
  * The times of one map tile, at every `step`-th pixel and one more beyond its far edges, row by row.
  * `margin` is how many seconds short of the longest walk the nearest stop is: below 0 the point is out of
- * reach. The two are apart so that both change smoothly from point to point, for `paint` to interpolate; the times
- * go on a little beyond the longest walk for the same reason.
+ * reach. The two are apart so that both change smoothly from point to point, for `paint` to interpolate. For the
+ * same reason the times go on a little beyond the longest walk, but only where there is no other way.
  */
 export function tileTimes({ places, walk }, { x, y, z }, step) {
   const width = TILE / step + 2;
   const times = new Float32Array(width * width).fill(Infinity);
+  const beyondWalk = new Float32Array(width * width).fill(Infinity);
   const margin = new Float32Array(width * width).fill(-Infinity);
   const world = TILE * 2 ** z;
   const [left, top] = [x * TILE, y * TILE];
@@ -74,11 +102,13 @@ export function tileTimes({ places, walk }, { x, y, z }, step) {
         const onFoot = Math.sqrt((col - cx) ** 2 + (row - cy) ** 2) * step * perPixel;
         if (onFoot > beyond) continue;
         const i = row * width + col;
-        if (stop.typical + onFoot < times[i]) times[i] = stop.typical + onFoot;
+        const into = onFoot <= longest ? times : beyondWalk;
+        if (stop.typical + onFoot < into[i]) into[i] = stop.typical + onFoot;
         if (longest - onFoot > margin[i]) margin[i] = longest - onFoot;
       }
     }
   }
+  for (let i = 0; i < times.length; i++) if (times[i] === Infinity) times[i] = beyondWalk[i];
   return { width, times, margin };
 }
 
@@ -132,13 +162,14 @@ export function paint({ width, times, margin }, step, within, pixels, size) {
  * once, at its best platform. `times` are theirs, in the order asked.
  */
 export function meetingPlaces(a, b, most) {
-  const other = new Map(b.places.map((s) => [s.id, s.typical]));
+  const other = new Map(b.places.map((s) => [s.id, s.there]));
   const best = new Map();
   const worse = (p, q) => Math.max(...p.times) - Math.max(...q.times) || p.times[0] + p.times[1] - q.times[0] - q.times[1];
-  for (const { id, name, lat, lon, typical } of a.places) {
+  for (const { id, name, lat, lon, there } of a.places) {
     if (!other.has(id)) continue;
-    const place = { name, lat, lon, times: [typical, other.get(id)] };
-    if (!best.has(name) || worse(place, best.get(name)) < 0) best.set(name, place);
+    const place = { name, lat, lon, times: [there, other.get(id)] };
+    const key = nameKey(name);
+    if (!best.has(key) || worse(place, best.get(key)) < 0) best.set(key, place);
   }
   return [...best.values()].sort((p, q) => worse(p, q) || p.name.localeCompare(q.name)).slice(0, most);
 }
