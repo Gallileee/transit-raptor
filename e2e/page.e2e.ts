@@ -12,15 +12,18 @@ const drawn = (page: import("@playwright/test").Page) => page.locator(".leaflet-
 
 /** Every line and dot of the selected journey lies inside the visible map (fitBounds worked). */
 async function expectJourneyInsideMap(page: import("@playwright/test").Page) {
-  await page.waitForTimeout(400); // Leaflet's zoom animation
-  const map = (await page.locator("#map").boundingBox())!;
-  for (const path of await drawn(page).all()) {
-    const box = (await path.boundingBox())!;
-    expect(box.x).toBeGreaterThanOrEqual(map.x - 1);
-    expect(box.y).toBeGreaterThanOrEqual(map.y - 1);
-    expect(box.x + box.width).toBeLessThanOrEqual(map.x + map.width + 1);
-    expect(box.y + box.height).toBeLessThanOrEqual(map.y + map.height + 1);
-  }
+  // Leaflet's zoom animation may still be on: 0.4 s, and longer on a busy machine.
+  await page.waitForTimeout(400);
+  await expect(async () => {
+    const map = (await page.locator("#map").boundingBox())!;
+    for (const path of await drawn(page).all()) {
+      const box = (await path.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(map.x - 1);
+      expect(box.y).toBeGreaterThanOrEqual(map.y - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(map.x + map.width + 1);
+      expect(box.y + box.height).toBeLessThanOrEqual(map.y + map.height + 1);
+    }
+  }).toPass({ timeout: 5_000 });
 }
 
 test("plans the journey in the URL, lists it and draws the first one", async ({ page }) => {
