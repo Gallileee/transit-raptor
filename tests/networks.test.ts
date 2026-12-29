@@ -9,6 +9,7 @@ import { arriveBy } from "../src/arrive-by.js";
 import { leastTo, MAX_KNOWN } from "../src/bounds.js";
 import type { Feed, Stop, Trip } from "../src/gtfs.js";
 import { departureTimes, type Journey, once, profile, Search } from "../src/raptor.js";
+import { reach } from "../src/reach.js";
 import { buildTimetable, directWalk, type Timetable } from "../src/timetable.js";
 
 /** mulberry32: the same networks on every run. */
@@ -255,6 +256,35 @@ describe("random networks", { timeout: 30_000 }, () => {
       journeys += best.length;
     }
     expect(journeys).toBeGreaterThan(50);
+  });
+
+  it("how far one gets: the best, the usual and the worst time to every stop, over the minutes of a window", () => {
+    const pick = random(9);
+    const seen = { some: 0, all: 0, never: 0 };
+    for (let round = 0; round < 150; round++) {
+      const tt = network(pick);
+      const n = tt.feed.stops.length;
+      const from = [pick(n)];
+      if (pick(3) === 0) from.push(pick(n));
+      const minutes = pick(4) === 0 ? 0 : 1 + pick(40);
+      const within = 60 * (5 + pick(60));
+      const departAt = TEN + pick(60 * 60);
+      const maxTransfers = pick(MAX_TRANSFERS + 1);
+      const found = new Map(reach(tt, { from, departAt, minutes, within, maxTransfers }).map((r) => [r.stop, r]));
+      for (let to = 0; to < n; to++) {
+        const times = Array.from({ length: Math.max(1, minutes) }, (_, m) => {
+          const at = departAt + 60 * m;
+          const least = Math.min(...from.map((f) => (f === to ? at : reference(tt, f, to, at)[maxTransfers]!))) - at;
+          return least <= within ? least : Infinity;
+        }).sort((a, b) => a - b);
+        const typical = times[Math.ceil(times.length / 2) - 1]!;
+        const worst = times.at(-1)!;
+        const expected = typical === Infinity ? undefined : { stop: to, best: times[0], typical, worst: worst === Infinity ? null : worst };
+        expect(found.get(to), `network ${round}, ${from} -> ${to} from ${departAt}, ${minutes} min, within ${within}`).toEqual(expected);
+        seen[typical === Infinity ? "never" : worst === Infinity ? "some" : "all"]++;
+      }
+    }
+    expect(Math.min(...Object.values(seen))).toBeGreaterThan(50);
   });
 
   it("keeps the least times of the destinations used last, not of all", () => {

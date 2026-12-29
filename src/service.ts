@@ -9,6 +9,7 @@ import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, type CompiledFeed, coveredDates, cuttingFeed, type Feed, prevId } from "./gtfs.js";
 import type { InPieces } from "./pieces.js";
 import { earliestTrip, type Journey, type Leg, plan, planning, profiling } from "./raptor.js";
+import { reaching } from "./reach.js";
 import { type LiveDeparture, type LiveQuery, liveKey, RateLimitedError, type Realtime, RealtimeError } from "./realtime.js";
 import { cut, type LatLon, type Shapes } from "./shapes.js";
 import { StopIndex, type StopMatch } from "./stops.js";
@@ -32,7 +33,7 @@ import {
   serviceSeconds,
   wallClock,
 } from "./time.js";
-import { buildingTimetable, departure as departureAt, directWalk, findingFootpaths, type Footpath, type Timetable, viaStreet } from "./timetable.js";
+import { buildingTimetable, DEFAULT_WALK, departure as departureAt, directWalk, findingFootpaths, type Footpath, type Timetable, viaStreet } from "./timetable.js";
 
 /** Something the caller got wrong (an unknown stop, a malformed time): HTTP 400, not 500. */
 export class RequestError extends Error {
@@ -394,6 +395,45 @@ export interface DeparturesResponse {
    * (Golemio rate-limits the key, so it wasn't asked; the timetable is shown until the pause ends).
    */
   live: "on" | "off" | "error" | "limited";
+  feed: FeedInfo;
+}
+
+export interface ReachRequest {
+  from: string;
+  date?: string | undefined;
+  time?: string | undefined;
+  /** Setting off at any of this many minutes from `time` on (default 60, 0-120); 0 is at `time` itself. */
+  window?: number | undefined;
+  /** The longest time looked at, in minutes (default 60, 1-120). */
+  within?: number | undefined;
+  maxTransfers?: number | undefined;
+  stepFree?: boolean | undefined;
+}
+
+/** A stop (one platform) reached in the time, by the timetable. The times are in seconds from setting off, waiting included. */
+export interface ReachedJson {
+  /** The feed's stop_id. */
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  best: number;
+  /** At least half of the window's minutes take no longer. */
+  typical: number;
+  /** Null when setting off at one of the minutes takes longer than `within`. */
+  worst: number | null;
+}
+
+export interface ReachResponse {
+  from: string;
+  date: string;
+  time: string;
+  window: number;
+  within: number;
+  stepFree: boolean;
+  stops: ReachedJson[];
+  /** How the page goes on from the stops on foot: at most so long, so fast as the crow flies (the detour is counted in). */
+  walk: { minutes: number; metresPerMinute: number };
   feed: FeedInfo;
 }
 
@@ -849,6 +889,43 @@ export class Planner {
     }
   }
 
+  /** How far one gets from a stop, by the timetable. */
+  async reach(request: ReachRequest, signal?: AbortSignal): Promise<ReachResponse> {
+    const { date, at } = await this.when(request.date, request.time);
+    const window = request.window ?? 60;
+    if (!Number.isInteger(window) || window < 0 || window > 120) {
+      throw new RequestError("window must be a whole number of minutes from 0 to 120");
+    }
+    const within = request.within ?? 60;
+    if (!Number.isInteger(within) || within < 1 || within > 120) {
+      throw new RequestError("within must be a whole number of minutes from 1 to 120");
+    }
+    const maxTransfers = changes(request.maxTransfers);
+    const stepFree = request.stepFree === true;
+    return this.admission.using([formatDate(date)], signal, async () => {
+      const loaded = await this.load(date);
+      const from = resolve(loaded.index, request.from, "from");
+      const timetable = stepFree ? await loaded.stepFreeTimetable() : loaded.timetable;
+      const found = await new Slices(signal).finish(
+        reaching(timetable, { from: from.stops, departAt: at, minutes: window, within: within * 60, maxTransfers }),
+      );
+      return {
+        from: from.name,
+        date: formatDate(date),
+        time: loaded.clock(at),
+        window,
+        within,
+        stepFree,
+        stops: found.map(({ stop, best, typical, worst }) => {
+          const { id, name, lat, lon } = loaded.feed.stops[stop]!;
+          return { id, name, lat, lon, best, typical, worst };
+        }),
+        walk: { minutes: 15, metresPerMinute: (DEFAULT_WALK.speed / DEFAULT_WALK.detour) * 60 },
+        feed: loaded.info,
+      };
+    });
+  }
+
   /** Journeys; `signal` aborts when nobody waits for them any more. */
   async plan(request: PlanRequest, signal?: AbortSignal): Promise<PlanResponse> {
     if (request.arriveBy && !request.time) throw new RequestError("time is required with arriveBy");
@@ -857,10 +934,7 @@ export class Planner {
     if (!Number.isInteger(window) || window < 0 || window > 24 * 60) {
       throw new RequestError("window must be a whole number of minutes from 0 to 1440");
     }
-    const maxTransfers = request.maxTransfers ?? 4;
-    if (!Number.isInteger(maxTransfers) || maxTransfers < 0 || maxTransfers > 10) {
-      throw new RequestError("maxTransfers must be a whole number from 0 to 10");
-    }
+    const maxTransfers = changes(request.maxTransfers);
     const steps = { earlier: request.earlier ?? 0, later: request.later ?? 0 };
     for (const side of ["earlier", "later"] as const) {
       if (!Number.isInteger(steps[side]) || steps[side] < 0 || steps[side] > MAX_STEPS) {
@@ -1181,6 +1255,11 @@ function liveAgainAt(found: readonly Found[], now: number, zone: string, soon: n
     }
   }
   return next;
+}
+
+function changes(most = 4): number {
+  if (!Number.isInteger(most) || most < 0 || most > 10) throw new RequestError("maxTransfers must be a whole number from 0 to 10");
+  return most;
 }
 
 function resolve(index: StopIndex, text: string, field: string): { name: string; stops: number[] } {
