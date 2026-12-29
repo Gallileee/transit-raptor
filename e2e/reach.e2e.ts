@@ -282,3 +282,13 @@ test("arrive by: an unknown stop says which field it is", async ({ page }) => {
   await page.getByRole("button", { name: "Foxtrot South" }).click();
   await expect(page.locator("#with")).toHaveValue("Foxtrot South");
 });
+
+test("arrive by, shortly after midnight: the notice is about the evening's timetable, which is searched", async ({ page }) => {
+  const { firstDate, lastDate } = await (await page.request.get("/api/feed")).json();
+  const dayAfter = new Date(Date.parse(lastDate) + 86_400_000).toISOString().slice(0, 10);
+  await open(page, { from: "", to: "Delta", time: "00:20", date: firstDate });
+  await expect(page.locator("#notice")).toContainText("The timetable covers");
+  await open(page, { from: "", to: "Delta", time: "00:20", date: dayAfter });
+  await expect(status(page)).toContainText("To Delta");
+  await expect(page.locator("#notice")).toBeHidden();
+});

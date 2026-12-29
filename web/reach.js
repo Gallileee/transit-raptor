@@ -243,7 +243,7 @@ function show(query, answers) {
   answers.forEach(({ name, body }) => ($(name).value = query[name] = body.from ?? body.to));
   shown = { query, people };
   showFeed(answers[0].body.feed);
-  showNotice(query.date);
+  showNotice(answers[0].body.date); // the day searched: before 03:00 a time to arrive by is the evening before's
   showUrl();
   field.redraw();
   drawPeople();

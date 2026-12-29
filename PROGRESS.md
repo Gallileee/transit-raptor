@@ -1,5 +1,23 @@
 # Progress log
 
+## 2026-12-29 (scheduled run): from where one is there by a time
+
+Why: next step 1 of the entry below.
+
+Done (plan: docs/plans/2026-12-29-reach-by.md): `reachingBy` in arrive-by.ts (reach.ts on the mirrored timetable),
+`/api/reach?to=`, "Leave at" / "Arrive by" on `/reach`, with links and two places.
+
+Verified: typecheck; 462 unit tests, random networks against a search written another way among them; build; e2e (Edge).
+On PID, 22 Dec, 7,039 pairs of stop and deadline (a quarter of the searches step-free) against ordinary searches: leaving at the
+time found one is there, a second later not; none wrong. 1440 and 375 px, light and dark, no overflow, no console errors.
+
+Not verified: by an independent tester; the nights the clocks change.
+
+Next steps:
+1. On a phone the line about a cancelled ride can be above what is in view: say it on the way too.
+2. "Leave by 08:32" in the popup, with "by just that time": the server has to say it, for the nights the clocks change.
+3. Walks along streets, not as the crow flies: needs OpenStreetMap's footpaths, a much larger download.
+
 ## 2026-12-29: how far one gets, and where two can meet
 
 Why: what was left of the next steps was small, and the planner could only answer "from A to B". RAPTOR knows the
