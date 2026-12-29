@@ -4,14 +4,14 @@
 const METRES_PER_DEGREE = 111_320;
 const TILE = 256;
 
-/** The colours by the time it takes, near to far (viridis, the dark end first): up to `upTo` seconds. */
+/** The colours by the time it takes, near to far (plasma: lighter all the way, so it reads without seeing hues): up to `upTo` seconds. */
 export const BANDS = [
-  { upTo: 15 * 60, color: [68, 1, 84] },
-  { upTo: 30 * 60, color: [65, 68, 135] },
-  { upTo: 45 * 60, color: [42, 120, 142] },
-  { upTo: 60 * 60, color: [34, 168, 132] },
-  { upTo: 75 * 60, color: [122, 209, 81] },
-  { upTo: 90 * 60, color: [253, 231, 37] },
+  { upTo: 15 * 60, color: [84, 2, 163] },
+  { upTo: 30 * 60, color: [156, 23, 158] },
+  { upTo: 45 * 60, color: [204, 71, 120] },
+  { upTo: 60 * 60, color: [237, 121, 83] },
+  { upTo: 75 * 60, color: [253, 179, 47] },
+  { upTo: 90 * 60, color: [240, 249, 33] },
 ];
 
 export function bandOf(seconds) {
@@ -87,7 +87,7 @@ export function later(a, b) {
   return { width: a.width, times: a.times.map((t, i) => Math.max(t, b.times[i])), margin: a.margin.map((m, i) => Math.min(m, b.margin[i])) };
 }
 
-const ALPHA = 130;
+const ALPHA = 165;
 const EDGE = 230;
 
 /** Colours a tile's pixels (RGBA, `size` a side): what is within `within` seconds, by band, with a line around each. */

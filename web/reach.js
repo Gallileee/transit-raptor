@@ -31,7 +31,8 @@ function el(tag, className, text) {
   return node;
 }
 
-const within = () => Number(slider.value);
+/** The slider starts at 0, to line up with the colours under it, but nothing is that near. */
+const within = () => Math.max(5, Number(slider.value));
 /** Rounded up, so that "30 min" is within 30 minutes on the map too. */
 const minutes = (seconds) => `${Math.ceil(seconds / 60)} min`;
 
@@ -82,6 +83,7 @@ slider.addEventListener("input", () => {
   painting = requestAnimationFrame(() => field.recolour());
 });
 slider.addEventListener("change", () => {
+  slider.value = within();
   if (!shown) return;
   showUrl();
   showStatus();
@@ -147,7 +149,7 @@ form.addEventListener("submit", (event) => {
 });
 
 function showUrl() {
-  history.replaceState(null, "", `?${new URLSearchParams({ ...shown.query, within: slider.value })}`);
+  history.replaceState(null, "", `?${new URLSearchParams({ ...shown.query, within: String(within()) })}`);
 }
 
 // --- asking ---------------------------------------------------------------------------------
@@ -231,7 +233,7 @@ function showStatus() {
   setStatus(
     people.length === 2
       ? `${people[0].name} and ${people[1].name}, setting off ${when}: both reach ${count(both)}${kind} within ${within()} min.`
-      : `From ${people[0].name}, setting off ${when}: ${count(both)}${kind} within ${within()} min${query.window === "0" ? "" : ", usually"}.`,
+      : `From ${people[0].name}, setting off ${when}: ${count(both)}${kind}${query.window === "0" ? "" : " usually"} within ${within()} min.`,
   );
 }
 
@@ -279,7 +281,13 @@ function drawPeople() {
 function fit() {
   const limit = within() * 60;
   const [first, ...others] = shown.people.map(({ area }) => area.places);
-  const reached = others.length > 0 ? shown.people.map(startOf).filter(Boolean) : first.filter((s) => s.typical <= limit).map((s) => [s.lat, s.lon]);
+  let reached = shown.people.map(startOf).filter(Boolean);
+  if (others.length === 0 && reached.length > 0) {
+    // Not to the few stops far out along a railway: most of the map would be empty.
+    const start = L.latLng(reached[0]);
+    const points = first.filter((s) => s.typical <= limit).map((s) => L.latLng(s.lat, s.lon)).sort((a, b) => start.distanceTo(a) - start.distanceTo(b));
+    reached = points.slice(0, Math.ceil(points.length * 0.97));
+  }
   if (reached.length > 0) map.fitBounds(L.latLngBounds(reached), { padding: [30, 30], maxZoom: 15, animate: false });
 }
 
@@ -298,21 +306,20 @@ function openPoint(at) {
       box.append(el("p", "", `${lead}more than ${LONGEST} min, or too far from a stop.`));
       return;
     }
-    if (lead) box.append(el("p", "", `${lead}about ${minutes(time.seconds)}`));
-    else box.append(el("strong", "", `About ${minutes(time.seconds)}`));
-    box.append(wayThere(person, time));
+    if (!lead) box.append(el("strong", "", `About ${minutes(time.seconds)}`));
+    box.append(wayThere(person, time, lead));
   });
   L.popup({ maxWidth: 260 }).setLatLng(at).setContent(box).openOn(map);
 }
 
-/** "24 min to X, then 3 min on foot", what it is at best and at worst, and a link to the journeys. */
-function wayThere(person, { stop, walk }) {
-  const line = el("p");
+/** "24 min to X (20 min at best, 31 min at worst), then 3 min on foot", and a link to the journeys. */
+function wayThere(person, { stop, walk }, lead) {
+  const line = el("p", "", lead);
   if (stop.name === person.name && stop.typical === 0) {
-    line.append(`On foot from ${stop.name}.`);
+    line.append(`${minutes(walk)} on foot${lead ? "" : ` from ${stop.name}`}.`);
     return line;
   }
-  line.append(`${minutes(stop.typical)} to ${stop.name}${walk >= 30 ? `, then ${minutes(walk)} on foot` : ""}${range(stop)}. `, journeysLink(person, stop.name));
+  line.append(`${minutes(stop.typical)} to ${stop.name}${range(stop)}${walk >= 30 ? `, then ${minutes(walk)} on foot` : ""}. `, journeysLink(person, stop.name));
   return line;
 }
 

@@ -93,13 +93,13 @@ form {
 .stops label[for="from"] {
   grid-area: from-label;
 }
-#from {
+.stops #from {
   grid-area: from;
 }
 .stops label[for="to"] {
   grid-area: to-label;
 }
-#to {
+.stops #to {
   grid-area: to;
 }
 .swap {
@@ -570,8 +570,19 @@ select:focus-visible,
   color: var(--muted);
   font-weight: 400;
 }
+/* The slider is with the map, so that on a phone both are in view while it moves. */
+.reach .around {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.reach .around .map {
+  flex: 1;
+}
 .reach .slider {
-  margin-top: 16px;
+  padding: 10px 18px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
 }
 .reach .slider output {
   font-weight: 600;

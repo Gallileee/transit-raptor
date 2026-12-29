@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reach, a new page (`/reach`): everywhere one gets from a stop within 5 to 90 minutes, coloured on the map, by the
+  usual time over an hour's departures, not that of a lucky minute. With a second stop it shows where two people can
+  both be, and the best places to meet. A press on the map, or a stop's name, says how long it takes there. In the API:
+  `/api/reach`. For Prague the times to all stops within 90 minutes, for 60 departures, take about 0.1 s.
 - Delays stay current while the page is open: it asks again about every 30 s while a ride shown is
   still to come, changes them in place and says how old they are. Before, they were as of the search until
   a journey should have left. In the API: `refreshAt`.
