@@ -216,3 +216,69 @@ test("a place to meet chosen by keyboard: on to its details, and back when they 
   await expect(popup(page)).toHaveCount(0);
   await expect(first).toBeFocused();
 });
+
+// Being there by a time: `to` instead of `from`, everything the other way round.
+
+test("arrive by: the form says it, the server is asked with `to`, and so is the link", async ({ page }) => {
+  await open(page, { from: "Alpha" });
+  await expect(status(page)).toContainText("From Alpha");
+  const asked = page.waitForRequest(/api\/reach/);
+  await page.getByRole("radio", { name: "Arrive by" }).check({ force: true });
+  await expect(page.locator("#from-label")).toHaveText("To");
+  await expect(page.locator("#with-label")).toHaveText("And someone else to (optional)");
+  await expect(page.locator("#window option")).toHaveText(["some time in the hour before", "by just that time"]);
+  // Until it is searched for, what is shown is still the answer before.
+  await expect(page.locator("#how-long")).toHaveText("How long to…");
+  await page.locator("#from").fill("delta");
+  await page.locator("#time").fill("08:15");
+  await page.getByRole("button", { name: "Show on map" }).click();
+  const url = new URL((await asked).url());
+  expect([url.searchParams.get("to"), url.searchParams.has("from")]).toEqual(["delta", false]);
+  await expect(status(page)).toHaveText(/^To Delta, Náměstí, there by 08:15: \d+ stops? within 30 min\.$/);
+  await expect(page.locator("#how-long")).toHaveText("How long from…");
+  await expect(page).toHaveURL(/\?to=Delta%2C\+N.*window=0/);
+  expect(new URL(page.url()).searchParams.has("from")).toBe(false);
+  await page.reload();
+  await expect(status(page)).toContainText("To Delta, Náměstí, there by 08:15");
+  await expect(page.getByRole("radio", { name: "Arrive by" })).toBeChecked();
+});
+
+test("arrive by: how long from a stop, and the journeys from it", async ({ page }) => {
+  await open(page, { from: "", to: "Delta", time: "08:15" });
+  await expect(status(page)).toContainText("To Delta");
+  await page.locator("#to").fill("alpha");
+  await page.locator("#to").press("Enter");
+  await expect(page.locator("#told")).toContainText("From Alpha to Delta, Náměstí: 15 min.");
+  await page.locator("#told").getByRole("link", { name: "Journeys" }).click();
+  await expect(page).toHaveURL(/\/\?from=Alpha&to=Delta.*&time=08%3A15&window=0&arriveBy=1/);
+  await expect(page.getByRole("radio", { name: "Arrive by" })).toBeChecked();
+  await expect(page.locator(".journey").first()).toContainText("08:00");
+});
+
+test("arrive by: a press on the map tells the way in the order one goes it", async ({ page }) => {
+  await open(page, { from: "", to: "Delta", time: "08:15", within: "15" });
+  await expect(status(page)).toContainText("within 15 min.");
+  await page.locator("#to").fill("alpha");
+  await page.locator("#to").press("Enter");
+  const box = (await page.locator("#map").boundingBox())!;
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(popup(page)).toContainText(/About \d+ min/);
+  await expect(popup(page)).toContainText(/on foot to |\d+ min from /);
+  await expect(popup(page)).not.toContainText("then 0 min");
+});
+
+test("arrive by, two places: where one could live with both in reach", async ({ page }) => {
+  await open(page, { from: "", to: "delta", with: "charlie", time: "08:30", within: "60" });
+  await expect(status(page)).toHaveText(/^Delta, Náměstí and Charlie, there by 08:30: \d+ stops? within 60 min of both\.$/);
+  await expect(page.locator("#meeting h2")).toHaveText("Best places for both");
+  await page.locator("#places button").first().click();
+  await expect(popup(page)).toContainText(/Both within about \d+ min/);
+  await expect(popup(page)).toContainText("To Charlie: ");
+});
+
+test("arrive by: an unknown stop says which field it is", async ({ page }) => {
+  await open(page, { from: "", to: "Delta", with: "foxtrot", time: "08:30" });
+  await expect(status(page)).toHaveText('and someone else to: "foxtrot" matches several stops');
+  await page.getByRole("button", { name: "Foxtrot South" }).click();
+  await expect(page.locator("#with")).toHaveValue("Foxtrot South");
+});

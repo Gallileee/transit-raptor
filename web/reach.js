@@ -1,5 +1,5 @@
 // Reach: everywhere one gets from a stop within a time, as coloured areas on the map, or where two people can
-// meet. The server gives the times to the stops once (up to the slider's end); the slider, a press on
+// meet; or, with "Arrive by", from where one is at a stop by a time. The server gives the times to the stops once (up to the slider's end); the slider, a press on
 // the map and "How long to" are answered here from those. Everything is written with textContent, never as HTML.
 
 import { clockIn } from "./clock.js";
@@ -26,7 +26,10 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 const markers = L.layerGroup().addTo(map);
 
-/** The answer shown: { query, people: [{ name, area }] } with one or two people, or undefined. */
+/**
+ * The answer shown: { query, people: [{ name, area }] } with one or two people, or undefined. With `query.arriveBy`
+ * their `name` is where they go, not where they set off, and the times are those to it.
+ */
 let shown;
 let feed;
 
@@ -114,6 +117,10 @@ function defaultWhen(zone) {
 }
 
 const params = new URLSearchParams(location.search);
+if (params.get("to")) {
+  form.elements.arriveBy.value = "1";
+  params.set("from", params.get("to"));
+}
 for (const name of ["from", "with", "date", "time", "window"]) {
   if (!params.get(name)) continue;
   $(name).value = params.get(name);
@@ -124,6 +131,17 @@ $("stepFree").checked = params.get("stepFree") === "1";
 if (Number(params.get("within")) > 0) slider.value = params.get("within");
 showWithin();
 defaultWhen(undefined);
+
+function labelForm() {
+  const arrive = form.elements.arriveBy.value === "1";
+  $("from-label").textContent = arrive ? "To" : "From";
+  $("with-label").firstElementChild.textContent = arrive ? "And someone else to" : "Meeting someone from";
+  $("window-label").textContent = arrive ? "Being there" : "Setting off";
+  $("window").options[0].textContent = arrive ? "some time in the hour before" : "some time in the hour after";
+  $("window").options[1].textContent = arrive ? "by just that time" : "at just that time";
+}
+labelForm();
+for (const radio of form.elements.arriveBy) radio.addEventListener("change", labelForm);
 
 function autocomplete(input, list) {
   let timer;
@@ -156,8 +174,10 @@ form.addEventListener("submit", (event) => {
   search();
 });
 
+/** The link says `to` when arriving, as the API does. */
 function showUrl() {
-  history.replaceState(null, "", `?${new URLSearchParams({ ...shown.query, within: String(within()) })}`);
+  const { from, arriveBy, ...rest } = shown.query;
+  history.replaceState(null, "", `?${new URLSearchParams({ [arriveBy ? "to" : "from"]: from, ...rest, within: String(within()) })}`);
 }
 
 // --- asking ---------------------------------------------------------------------------------
@@ -175,6 +195,7 @@ async function search() {
   const query = { from: $("from").value.trim(), date: $("date").value, time: $("time").value, window: $("window").value };
   if ($("with").value.trim()) query.with = $("with").value.trim();
   if ($("stepFree").checked) query.stepFree = "1";
+  if (form.elements.arriveBy.value === "1") query.arriveBy = "1";
   setByHand.add("date").add("time");
   shown = { query, people: [] };
   showUrl();
@@ -196,13 +217,14 @@ async function search() {
   }
 }
 
-async function ask(name, { date, time, window, stepFree = "", ...places }, signal) {
-  const asked = new URLSearchParams({ from: places[name], date, time, window, stepFree, within: LONGEST });
+async function ask(name, { date, time, window, stepFree = "", arriveBy, ...places }, signal) {
+  const asked = new URLSearchParams({ [arriveBy ? "to" : "from"]: places[name], date, time, window, stepFree, within: LONGEST });
   const response = await fetch(`/api/reach?${asked}`, { signal });
   const body = await response.json();
   if (response.ok) return { name, body };
-  // The API knows only "from": say which of the two it is.
-  return { name, error: name === "with" ? String(body.error).replace(/^from:/, "meeting someone from:") : body.error, suggestions: body.suggestions };
+  // The API knows only "from" or "to": say which of the two it is.
+  const second = arriveBy ? "and someone else to:" : "meeting someone from:";
+  return { name, error: name === "with" ? String(body.error).replace(/^(from|to):/, second) : body.error, suggestions: body.suggestions };
 }
 
 function clear() {
@@ -217,8 +239,8 @@ function clear() {
 }
 
 function show(query, answers) {
-  const people = answers.map(({ body }) => ({ name: body.from, area: prepare(body) }));
-  answers.forEach(({ name, body }) => ($(name).value = query[name] = body.from));
+  const people = answers.map(({ body }) => ({ name: body.from ?? body.to, area: prepare(body) }));
+  answers.forEach(({ name, body }) => ($(name).value = query[name] = body.from ?? body.to));
   shown = { query, people };
   showFeed(answers[0].body.feed);
   showNotice(query.date);
@@ -226,7 +248,9 @@ function show(query, answers) {
   field.redraw();
   drawPeople();
   $("answer").hidden = false;
+  $("how-long").textContent = query.arriveBy ? "How long from…" : "How long to…";
   $("meeting").hidden = people.length < 2;
+  $("meeting").firstElementChild.textContent = query.arriveBy ? "Best places for both" : "Best places to meet";
   if (people.length === 2) showPlaces();
   showStatus();
   fit();
@@ -239,12 +263,22 @@ function showStatus() {
   const limit = within() * 60;
   const [first, second] = people.map(({ area }) => new Map(area.places.map((s) => [s.id, s.there])));
   const both = [...first].filter(([id, t]) => Math.max(t, second ? (second.get(id) ?? Infinity) : 0) <= limit).length;
-  const when = query.window === "0" ? `at ${query.time}` : `in the hour after ${query.time}`;
   const kind = query.stepFree ? " step-free" : "";
+  const usually = query.window === "0" ? "" : " usually";
+  if (query.arriveBy) {
+    const by = query.window === "0" ? `by ${query.time}` : `by some time in the hour before ${query.time}`;
+    setStatus(
+      people.length === 2
+        ? `${people[0].name} and ${people[1].name}, there ${by}: ${count(both)}${kind} within ${within()} min of both.`
+        : `To ${people[0].name}, there ${by}: ${count(both)}${kind}${usually} within ${within()} min.`,
+    );
+    return;
+  }
+  const when = query.window === "0" ? `at ${query.time}` : `in the hour after ${query.time}`;
   setStatus(
     people.length === 2
       ? `${people[0].name} and ${people[1].name}, setting off ${when}: both reach ${count(both)}${kind} within ${within()} min.`
-      : `From ${people[0].name}, setting off ${when}: ${count(both)}${kind}${query.window === "0" ? "" : " usually"} within ${within()} min.`,
+      : `From ${people[0].name}, setting off ${when}: ${count(both)}${kind}${usually} within ${within()} min.`,
   );
 }
 
@@ -271,7 +305,7 @@ function showSuggestions(names, field) {
 
 // --- on the map -----------------------------------------------------------------------------
 
-/** Where a person sets off: the middle of the stop's platforms. */
+/** Where a person sets off (or goes): the middle of the stop's platforms. */
 function startOf({ area }) {
   const at = area.places.filter((s) => s.typical === 0);
   const middle = (key) => at.reduce((sum, s) => sum + s[key], 0) / at.length;
@@ -308,10 +342,11 @@ map.on("click", ({ latlng }) => {
 
 function openPoint(at) {
   const box = el("div", "dot-popup point-popup");
+  const { arriveBy } = shown.query;
   const times = shown.people.map(({ area }) => timeAt(area, at.lat, at.lng));
-  if (times.length === 2 && times.every(Boolean)) box.append(el("strong", "", `Both there in about ${minutes(Math.max(...times.map((t) => t.seconds)))}`));
+  if (times.length === 2 && times.every(Boolean)) box.append(el("strong", "", `Both ${arriveBy ? "within" : "there in"} about ${minutes(Math.max(...times.map((t) => t.seconds)))}`));
   shown.people.forEach((person, i) => {
-    const lead = shown.people.length === 2 ? `From ${person.name}: ` : "";
+    const lead = shown.people.length === 2 ? `${arriveBy ? "To" : "From"} ${person.name}: ` : "";
     const time = times[i];
     if (!time) {
       box.append(el("p", "", `${lead}more than ${LONGEST} min, or too far from a stop.`));
@@ -324,11 +359,20 @@ function openPoint(at) {
   return { box, popup };
 }
 
-/** "24 min to X (20 min at best, 31 min at worst), then 3 min on foot", and a link to the journeys. */
+/**
+ * "24 min to X (20 min at best, 31 min at worst), then 3 min on foot", or to be there by a time "3 min on foot to X,
+ * then 24 min (...)", and a link to the journeys.
+ */
 function wayThere(person, { stop, walk }, lead) {
+  const { arriveBy } = shown.query;
   const line = el("p", "", lead);
   if (stop.name === person.name && stop.typical === 0) {
-    line.append(`${minutes(walk)} on foot${lead ? "" : ` from ${stop.name}`}.`);
+    line.append(`${minutes(walk)} on foot${lead ? "" : ` ${arriveBy ? "to" : "from"} ${stop.name}`}.`);
+    return line;
+  }
+  if (arriveBy) {
+    const ride = minutes(stop.typical);
+    line.append(`${walk >= 30 ? `${minutes(walk)} on foot to ${stop.name}, then ${ride}` : `${ride} from ${stop.name}`}${range(stop)}. `, journeysLink(person, stop.name));
     return line;
   }
   line.append(`${minutes(stop.typical)} to ${stop.name}${range(stop)}${walk >= 30 ? `, then ${minutes(walk)} on foot` : ""}. `, journeysLink(person, stop.name));
@@ -342,10 +386,11 @@ function range(stop) {
   return ` (${minutes(stop.best)} at best, ${worst} at worst)`;
 }
 
-function journeysLink(person, to) {
-  const { date, time, window, stepFree } = shown.query;
+function journeysLink(person, stop) {
+  const { date, time, window, stepFree, arriveBy } = shown.query;
+  const [from, to] = arriveBy ? [stop, person.name] : [person.name, stop];
   const link = el("a", "", "Journeys");
-  link.href = `/?${new URLSearchParams({ from: person.name, to, date, time, window, ...(stepFree ? { stepFree } : {}) })}`;
+  link.href = `/?${new URLSearchParams({ from, to, date, time, window, ...(arriveBy ? { arriveBy } : {}), ...(stepFree ? { stepFree } : {}) })}`;
   return link;
 }
 
@@ -378,7 +423,7 @@ function showPlaces() {
       return item;
     }),
   );
-  if (places.length === 0) $("places").append(el("li", "", `Nowhere that both reach within ${LONGEST} min.`));
+  if (places.length === 0) $("places").append(el("li", "", shown.query.arriveBy ? `Nowhere within ${LONGEST} min of both.` : `Nowhere that both reach within ${LONGEST} min.`));
 }
 
 let lookups = 0;
@@ -405,7 +450,7 @@ $("lookup").addEventListener("submit", async (event) => {
     ...shown.people.flatMap((person) => {
       const key = nameKey(name);
       const stop = person.area.places.filter((s) => nameKey(s.name) === key).reduce((a, b) => (a && a.there <= b.there ? a : b), undefined);
-      const lead = `From ${person.name} to ${name}: `;
+      const lead = shown.query.arriveBy ? `From ${name} to ${person.name}: ` : `From ${person.name} to ${name}: `;
       if (!stop) return [`${lead}more than ${LONGEST} min. `, journeysLink(person, name), ". "];
       const time = timeAt(person.area, stop.lat, stop.lon); // as a press on the map there says
       if (nameKey(time.stop.name) !== key) return [wayThere(person, time, `${lead}${minutes(time.seconds)}. `)];
