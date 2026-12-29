@@ -21,7 +21,7 @@ describe("Planner.reach", () => {
     expect(answer.stops.find((s) => s.id === "D")).toMatchObject({ name: "Delta, Náměstí", lat: 50.03, lon: 14 });
     expect(answer.walk.minutes).toBe(15);
     expect(answer.walk.metresPerMinute).toBeCloseTo((1.2 / 1.3) * 60, 5);
-    expect(answer.feed.timeZone).toBe("Europe/Prague");
+    expect(answer.feed).toEqual(await planner.feed());
   });
 
   it("over a window tells the usual time from the best and the worst", async () => {
