@@ -12,6 +12,7 @@
  */
 import { finish, type InPieces } from "./pieces.js";
 import { type Journey, once, planning, profiling, type Query } from "./raptor.js";
+import { type Reached, type ReachQuery, reaching } from "./reach.js";
 import type { Footpath, Pattern, Timetable } from "./timetable.js";
 
 export interface ArriveQuery extends Omit<Query, "departAt" | "window"> {
@@ -41,6 +42,23 @@ export function* arrivingBy(tt: Timetable, query: ArriveQuery, list = false): In
     yield;
   }
   return list ? journeys.sort((a, b) => a.departure - b.departure || a.arrival - b.arrival) : journeys;
+}
+
+export interface ReachByQuery extends Omit<ReachQuery, "from" | "departAt"> {
+  /** Stops one may end at. */
+  readonly to: readonly number[];
+  /** Be there by each of `minutes` minutes up to this one: seconds after midnight of the timetable's date. */
+  readonly by: number;
+}
+
+/** From where one gets there: the time from leaving each stop until the deadline (reach.ts, run backwards). */
+export function reachBy(tt: Timetable, query: ReachByQuery): Reached[] {
+  return finish(reachingBy(tt, query));
+}
+
+export function* reachingBy(tt: Timetable, query: ReachByQuery): InPieces<Reached[]> {
+  const { to, by, ...rest } = query;
+  return yield* reaching(yield* mirroring(tt), { ...rest, from: to, departAt: -by });
 }
 
 const mirrors = new WeakMap<Timetable, Timetable>();

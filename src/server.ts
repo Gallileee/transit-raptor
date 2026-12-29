@@ -4,7 +4,7 @@
  *   GET /api/stops?q=andel[&date=YYYY-MM-DD]          -> ["Anděl"]
  *   GET /api/plan?from=&to=[&date=][&time=HH:MM][&arriveBy=1][&window=MIN][&maxTransfers=N][&list=1][&stepFree=1][&earlier=N][&later=N]
  *   GET /api/departures?stop=[&date=][&time=HH:MM][&limit=N][&window=MIN]
- *   GET /api/reach?from=[&date=][&time=HH:MM][&window=MIN][&within=MIN][&maxTransfers=N][&stepFree=1]
+ *   GET /api/reach?from=|to=[&date=][&time=HH:MM][&window=MIN][&within=MIN][&maxTransfers=N][&stepFree=1]
  *   GET /api/feed  -> {"firstDate":"2026-11-09","lastDate":"2026-11-22","loadedAt":"2026-11-14T16:24:05.120Z"}
  *   GET /, /app.js, /clock.js, /trips.js, /style.css, /departures, /departures.js,
  *       /reach, /reach.js, /reach-field.js -> the pages
@@ -132,7 +132,8 @@ async function handle(planner: Planner, req: IncomingMessage, res: ServerRespons
         res,
         200,
         await planner.reach({
-          from: p.get("from") ?? "",
+          from: p.get("from") || undefined,
+          to: p.get("to") || undefined,
           date: p.get("date") || undefined,
           time: p.get("time") || undefined,
           window: number(p.get("window"), "window"),

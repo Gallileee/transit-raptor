@@ -4,7 +4,7 @@
  */
 import { type Arrivals, earlierJourneys, laterJourneys } from "./around.js";
 import { Admission } from "./admission.js";
-import { arrivingBy } from "./arrive-by.js";
+import { arrivingBy, reachingBy } from "./arrive-by.js";
 import { fingerprint, type OpenedFeed, openFeed } from "./cache.js";
 import { type Access, type CompiledFeed, coveredDates, cuttingFeed, type Feed, prevId } from "./gtfs.js";
 import type { InPieces } from "./pieces.js";
@@ -398,11 +398,16 @@ export interface DeparturesResponse {
   feed: FeedInfo;
 }
 
+/** One of `from` and `to`: how far one gets from a stop, or from where one gets to it by `time`. */
 export interface ReachRequest {
-  from: string;
+  from?: string | undefined;
+  to?: string | undefined;
   date?: string | undefined;
   time?: string | undefined;
-  /** Setting off at any of this many minutes from `time` on (default 60, 0-120); 0 is at `time` itself. */
+  /**
+   * Setting off at any of this many minutes from `time` on, or with `to`, being there by any of this many up to
+   * `time` (default 60, 0-120); 0 is `time` itself.
+   */
   window?: number | undefined;
   /** The longest time looked at, in minutes (default 60, 1-120). */
   within?: number | undefined;
@@ -410,7 +415,10 @@ export interface ReachRequest {
   stepFree?: boolean | undefined;
 }
 
-/** A stop (one platform) reached in the time, by the timetable. The times are in seconds from setting off, waiting included. */
+/**
+ * A stop (one platform) reached in the time, by the timetable. The times are in seconds from setting off, waiting
+ * included; with `to`, from leaving this stop until the time to be there by.
+ */
 export interface ReachedJson {
   /** The feed's stop_id. */
   id: string;
@@ -420,19 +428,22 @@ export interface ReachedJson {
   best: number;
   /** At least half of the window's minutes take no longer. */
   typical: number;
-  /** Null when setting off at one of the minutes takes longer than `within`. */
+  /** Null when at one of the minutes it takes longer than `within`. */
   worst: number | null;
 }
 
 export interface ReachResponse {
-  from: string;
+  /** The one asked about; the other is null. */
+  from: string | null;
+  to: string | null;
+  /** With `to`, for a time shortly after midnight, the day before the one asked (as in PlanResponse). */
   date: string;
   time: string;
   window: number;
   within: number;
   stepFree: boolean;
   stops: ReachedJson[];
-  /** How the page goes on from the stops on foot: at most so long, so fast as the crow flies (the detour is counted in). */
+  /** How the page goes on from the stops (or to them) on foot: at most so long, so fast as the crow flies (the detour is counted in). */
   walk: { minutes: number; metresPerMinute: number };
   feed: FeedInfo;
 }
@@ -889,9 +900,14 @@ export class Planner {
     }
   }
 
-  /** How far one gets from a stop, by the timetable. */
+  /** How far one gets from a stop, or from where one gets to it by a time, by the timetable. */
   async reach(request: ReachRequest, signal?: AbortSignal): Promise<ReachResponse> {
-    const { date, at } = await this.when(request.date, request.time);
+    const side = request.to?.trim() ? "to" : "from";
+    const place = request[side] ?? "";
+    if (!place.trim()) throw new RequestError("from or to is required");
+    if (side === "to" && request.from?.trim()) throw new RequestError("give from or to, not both");
+    if (side === "to" && !request.time) throw new RequestError("time is required with to");
+    const { date, at } = await this.when(request.date, request.time, side === "to");
     const window = request.window ?? 60;
     if (!Number.isInteger(window) || window < 0 || window > 120) {
       throw new RequestError("window must be a whole number of minutes from 0 to 120");
@@ -904,13 +920,15 @@ export class Planner {
     const stepFree = request.stepFree === true;
     return this.admission.using([formatDate(date)], signal, async () => {
       const loaded = await this.load(date);
-      const from = resolve(loaded.index, request.from, "from");
+      const { name, stops } = resolve(loaded.index, place, side);
       const timetable = stepFree ? await loaded.stepFreeTimetable() : loaded.timetable;
+      const limits = { minutes: window, within: within * 60, maxTransfers };
       const found = await new Slices(signal).finish(
-        reaching(timetable, { from: from.stops, departAt: at, minutes: window, within: within * 60, maxTransfers }),
+        side === "to" ? reachingBy(timetable, { to: stops, by: at, ...limits }) : reaching(timetable, { from: stops, departAt: at, ...limits }),
       );
       return {
-        from: from.name,
+        from: side === "from" ? name : null,
+        to: side === "to" ? name : null,
         date: formatDate(date),
         time: loaded.clock(at),
         window,

@@ -133,6 +133,9 @@ It is a learning project: [OpenTripPlanner](https://www.opentripplanner.org/) an
    ground between the stops itself, as the soonest stop plus up to 15 minutes on foot from it, tile by tile, so its
    slider asks the server for nothing. For two people a place's time is that of the one who takes longer. Checked against
    ordinary searches on PID: 170,000 pairs of stop and minute, none different.
+   "Arrive by" is the same search on the timetable mirrored in time (2.): from where one is at work by nine. A stop's time
+   is then from leaving it until nine, and with two places the map shows where both are near enough to live. On PID, for
+   7,039 pairs of stop and deadline, leaving then one is there in time, and a second later not.
 11. **Stop names** (`stops.ts`). "andel" finds every platform called "Anděl": names are compared
    without case, diacritics or punctuation; a unique prefix also works.
 
@@ -294,15 +297,20 @@ keeps the three most recently used dates in memory, and serves:
   `feed` says which timetable answered (as `/api/feed`), so the page notices a reload. Each
   journey's `clockChange` is null, or, for one the clocks change during, `{"before":"03:00",
   "after":"02:00","minutes":-60}`.
-- `/reach?from=NAME[&with=NAME]`: how far one gets, or where two can meet:
+- `/reach?from=NAME[&with=NAME]`: how far one gets, or where two can meet. `/reach?to=NAME[&with=NAME]&time=09:00`: from
+  where one is there by nine, or where two could live who work in different places:
 
   ![Everywhere within 45 minutes of Anděl on a weekday morning, in three colours, and what a press on the map says](docs/reach.jpg)
+
+  ![Where one can leave from to be at Anděl by 09:00 within 45 minutes, "Arrive by" chosen](docs/reach-by.jpg)
 
 - `GET /api/reach?from=[&date=][&time=HH:MM][&window=60][&within=60][&maxTransfers=4][&stepFree=1]`: every stop reached
   within `within` minutes (1 to 120), setting off at any minute of the `window` after `time` (0 to 120; 0 is at `time`
   itself). Each of `stops` has `id`, `name`, `lat`, `lon` and, in seconds from setting off, `best`, `typical`
   and `worst` (null when some minute takes longer than `within`); a stop that fewer than half of the minutes reach in time is left out.
   `walk` is how the page goes on from them on foot.
+  With `to=` instead of `from=` it is every stop from which one is there by `time` (then required): the `window` counts
+  back from it, the seconds are from leaving the stop until the deadline, and before 03:00 `date` is the day before the one asked.
 - `GET /api/stops?q=TEXT[&date=]`: stop names for the suggestions.
 - `/departures?stop=NAME`: a departures board, like the one at a stop: time, minutes to go,
   line (in its colour), direction and platform for every platform of the stop. It asks again
@@ -459,7 +467,7 @@ progress). `e2e/live-while-open.e2e.ts`: delays that change while the page is op
 since and running after all, a server or a source that stops answering. `e2e/already-left.e2e.ts` and `e2e/earlier-later.e2e.ts`: which journey is selected, "Leave now
 instead", a journey that leaves (or turns out to be late) while the page is open, and "Earlier" and "Later" by keyboard, over a reload, around an empty answer, to the
 timetable's end, with a failed and an overtaken request. `e2e/trips.e2e.ts`: "Your trips", by
-keyboard too. `e2e/reach.e2e.ts`: the coloured areas, the slider, a press on the map, two people. `e2e/install.e2e.ts`: the browser's own
+keyboard too. `e2e/reach.e2e.ts`: the coloured areas, the slider, a press on the map, two people, arriving by a time. `e2e/install.e2e.ts`: the browser's own
 check that the pages can be installed, and that no launcher's shape cuts the maskable icon's drawing.
 It runs without the internet: Leaflet is served from `node_modules`
 (the page's integrity hashes prove it is the cdnjs file), map tiles are a blank image, and any
