@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies: no feeds, no .env.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!tsconfig.build.json
+!LICENSE
+!src
+!web

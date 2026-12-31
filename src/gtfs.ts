@@ -186,7 +186,8 @@ export interface PublishedDates {
   readonly end: number | null;
 }
 
-const REQUIRED = ["stops.txt", "routes.txt", "trips.txt", "stop_times.txt"];
+/** The files no feed can do without. */
+export const REQUIRED = ["stops.txt", "routes.txt", "trips.txt", "stop_times.txt"];
 
 /** Every file this project reads from a feed: what the cache's fingerprint is made of. */
 export const FEED_FILES = [

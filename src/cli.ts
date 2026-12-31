@@ -4,15 +4,17 @@
  *                      [--max-transfers N] [--window MIN] [--list] [--step-free]
  * transit-raptor stops --gtfs DIR --search TEXT
  * transit-raptor departures --gtfs DIR --stop NAME [--date] [--time] [--limit 20] [--window 120]
- * transit-raptor serve --gtfs DIR [--port 8080] [--host 127.0.0.1] [--reload MIN]
+ * transit-raptor serve --gtfs DIR [--port 8080] [--host 127.0.0.1] [--reload MIN] [--download URL]
  * Every command also takes [--cache DIR | --no-cache].
  *
  * Exit codes: 0 = journeys (stops, departures) found, 1 = none, 2 = bad input or feed.
  */
+import type { Server } from "node:http";
 import { parseArgs } from "node:util";
 import { arriveBy } from "./arrive-by.js";
 import { clockChangeText, coverageNote, formatJourney } from "./format.js";
 import { defaultCacheDir, openFeed } from "./cache.js";
+import { downloadFeed, hasFeed } from "./download.js";
 import { FeedError, feedForDate } from "./gtfs.js";
 import { type Journey, plan, profile } from "./raptor.js";
 import { createAppServer } from "./server.js";
@@ -30,6 +32,7 @@ const USAGE = `Usage:
   transit-raptor departures --gtfs DIR --stop NAME [--date YYYY-MM-DD] [--time HH:MM]
                        [--limit 20] [--window 120]
   transit-raptor serve --gtfs DIR [--port 8080] [--host 127.0.0.1] [--reload MIN]
+                       [--download URL]
 
 DIR is an unzipped GTFS feed (e.g. data/pid after npm run fetch-pid).
 Date and time default to now (local time).
@@ -49,6 +52,9 @@ later runs load in a fraction of the time; it is rebuilt when a feed file change
 --no-cache reads the CSV files every time and writes nothing.
 serve looks for a new download of the feed every --reload minutes (default 5, 0 = never) and
 switches to it without a restart once its files stop changing.
+--download makes serve fetch the feed itself: the zip at URL is unpacked into DIR at the start,
+and again when the publisher has a new one (it asks every hour). While that fails, the feed
+in DIR stays in use.
 With GOLEMIO_API_KEY set in the environment (a free key from https://api.golemio.cz/api-keys),
 serve and departures add live delays to departure boards for now.`;
 
@@ -112,6 +118,7 @@ async function run(argv: string[], io: Io): Promise<number> {
         cache: { type: "string" },
         "no-cache": { type: "boolean", default: false },
         reload: { type: "string", default: "5" },
+        download: { type: "string" },
       },
       strict: true,
     });
@@ -125,7 +132,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   if (!values.gtfs) throw new UsageError("--gtfs is required");
   if (values.cache !== undefined && values["no-cache"]) throw new UsageError("--cache and --no-cache don't go together");
   const cacheDir = values["no-cache"] ? undefined : (values.cache ?? defaultCacheDir(values.gtfs));
-  if (command === "serve") return serve(values.gtfs, values.port, values.host, values.reload, cacheDir, io);
+  if (command === "serve") return serve(values.gtfs, values.port, values.host, values.reload, values.download, cacheDir, io);
   if (command === "departures") {
     if (!values.stop) throw new UsageError("--stop is required");
     const whole = (text: string | undefined) => (text === undefined ? undefined : /^\d+$/.test(text) ? Number(text) : NaN);
@@ -226,6 +233,7 @@ async function serve(
   portText: string,
   host: string,
   reloadText: string,
+  download: string | undefined,
   cacheDir: string | undefined,
   io: Io,
 ): Promise<number> {
@@ -235,24 +243,59 @@ async function serve(
   if (!/^\d+$/.test(reloadText) || reload > 24 * 60) {
     throw new UsageError("--reload must be a whole number of minutes from 0 (never) to 1440");
   }
+  if (download !== undefined) {
+    if (!/^https?:$/.test(URL.parse(download)?.protocol ?? "")) throw new UsageError("--download must be the http(s) address of a feed's zip");
+    if (reload === 0) throw new UsageError("--download needs --reload above 0, or the new feed is never used");
+  }
+  // Said out loud because a container's first process gets no default handling of these: `docker
+  // stop` would wait and then kill it. Answers under way are finished first.
+  let server: Server | undefined;
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      io.err(`${signal}: stopping`);
+      if (server?.listening) server.close(() => process.exit(0));
+      else process.exit(0);
+    });
+  }
+  if (download !== undefined) await fetchFeed(download, gtfs, io);
   const planner = withRealtime(new Planner(gtfs, io.now, 3, io.err, cacheDir), io);
   const started = performance.now();
   await planner.load(planner.today(await planner.zone())); // fail early on a bad feed, and make the first request fast (shapes too)
   io.err(`Loaded today's timetable in ${Math.round(performance.now() - started)} ms`);
-  const server = createAppServer(planner, io.err);
+  const listening = (server = createAppServer(planner, io.err));
   await new Promise<void>((resolveListen, reject) => {
-    server.once("error", reject);
-    server.listen(port, host, () => resolveListen());
+    listening.once("error", reject);
+    listening.listen(port, host, () => resolveListen());
   });
   io.out(`transit-raptor: http://${host}:${port}/`);
   io.err(planner.realtime ? "Live delays: from Golemio (GOLEMIO_API_KEY)" : "Live delays: off (set GOLEMIO_API_KEY to add them)");
   if (reload > 0) {
     const timer = setInterval(() => void planner.checkForNewFeed(), reload * 60_000);
     timer.unref(); // the server keeps the process alive, not the timer
-    server.once("close", () => clearInterval(timer));
+    listening.once("close", () => clearInterval(timer));
     io.err(`Looking for a new feed in ${gtfs} every ${reload} min`);
   }
+  if (download !== undefined) {
+    const again = () => void setTimeout(() => void fetchFeed(download, gtfs, io).finally(again), DOWNLOAD_EVERY_MS).unref();
+    again();
+  }
   return 0;
+}
+
+const DOWNLOAD_EVERY_MS = 60 * 60_000;
+
+/** Gets the publisher's latest feed; when that fails, the one in `gtfs` (if any) has to do. */
+async function fetchFeed(url: string, gtfs: string, io: Io): Promise<void> {
+  const started = performance.now();
+  try {
+    const result = await downloadFeed(url, gtfs);
+    // Without its query, which can hold a key.
+    const { origin, pathname } = new URL(url);
+    if (result === "new") io.err(`download: ${origin}${pathname} in ${((performance.now() - started) / 1000).toFixed(1)} s`);
+  } catch (e) {
+    if (!(e instanceof FeedError) || !hasFeed(gtfs)) throw e;
+    io.err(`download: ${e.message}; using the feed already in ${gtfs}`);
+  }
 }
 
 async function departures(planner: Planner, io: Io, request: Parameters<Planner["departures"]>[0]): Promise<number> {
