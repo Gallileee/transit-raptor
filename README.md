@@ -250,14 +250,14 @@ docker build -t transit-raptor https://github.com/Gallileee/transit-raptor.git
 docker run -p 127.0.0.1:8080:8080 -v transit-raptor:/data transit-raptor     # http://127.0.0.1:8080/
 ```
 
-The container downloads PID's timetable at the first start (about 11 s until it answers, on the author's connection),
+The container downloads PID's timetable at the first start (about 13 s until it answers, on the author's connection),
 keeps it in the volume, asks every hour for a newer one and takes it up without a restart. If the publisher can't be
 reached, or sends something that can't be read, the feed it has stays in use. `-e GTFS_URL=https://...` takes another city's GTFS zip,
 `-e GOLEMIO_API_KEY=...` adds live delays, `-e PORT=...` another port. Without Docker the same is
 `serve --gtfs DIR --download URL`, which replaces what is in `DIR` only if that is a feed.
 
 Give it at least 1 GB of memory. Taking up a new feed with three dates in use holds two feeds at once and peaked at
-924 MB; with a limit of 768 MB the container was killed there, and with 512 MB at the fourth search (PID, 31 Dec 2026).
+943 MB; with a limit of 768 MB the container was killed there, and with 512 MB at the fourth search (PID, 31 Dec 2026).
 It runs as an ordinary user, needs to write only to `/data` and `/tmp`, and stops by itself when told to. It isn't meant for
 the open internet as it is: see Limitations.
 

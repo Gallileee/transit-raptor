@@ -9,7 +9,7 @@ Done (plan: docs/plans/2026-12-31-container.md): download.ts, `serve --download`
 stopping on SIGTERM. The new feed is read before it replaces the old one.
 
 Verified: typecheck; 484 unit tests; 128 e2e (Edge); the smoke test. With PID's feed of 31 Dec and people searching four dates while a new
-download is checked and taken up: 1 GB is enough (peak 924 MB, 1,183 searches, none failed, the slowest 7 s), 768 MB is not.
+download is checked and taken up: 1 GB is enough (peak 924 MB, 1,183 searches, none failed, the slowest 7 s; 943 MB with twelve dates), 768 MB is not.
 
 Not verified: on Linux outside Docker Desktop and CI; another city's feed; the hourly check over days; by an independent tester.
 

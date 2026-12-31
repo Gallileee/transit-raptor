@@ -52,6 +52,8 @@ export const test = base.extend<{ problems: string[] }>({
       });
 
       await use(problems);
+      // A test may end with a request still on its way through one of its routes: nobody waits for that answer.
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       expect(problems, "console errors, exceptions or outside requests").toEqual([]);
     },
     { auto: true },
