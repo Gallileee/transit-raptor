@@ -12,7 +12,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
-import { CACHE_DIR } from "./cache.js";
+import { CACHE_DIR, openFeed } from "./cache.js";
 import { FEED_FILES, FeedError, REQUIRED } from "./gtfs.js";
 
 /** What the publisher said about the file in place, to ask next time only for a newer one. */
@@ -68,6 +68,12 @@ export async function downloadFeed(url: string, gtfsDir: string): Promise<"new" 
     await unpack(work);
     const missing = REQUIRED.find((name) => !existsSync(join(fresh, name)));
     if (missing) throw new FeedError(`what was downloaded is no GTFS feed: it has no ${missing}`);
+    for (const name of readdirSync(fresh)) if (!isFeeds(name)) rmSync(join(fresh, name), { recursive: true, force: true });
+    // Read as a server would: one that can't be read must not take the place of one that can.
+    // (With no feed before, one that fails on some dates is still better than none.)
+    const { compiled } = await openFeed(fresh, { shapes: false });
+    const error = compiled.trips.find((trip) => trip.error)?.error;
+    if (error && hasFeed(target)) throw new FeedError(`the new feed is damaged: ${error}`);
     // Files in a zip can carry any date, the same one every day too; a server goes by date and size.
     const now = new Date();
     for (const name of FEED_FILES) if (existsSync(join(fresh, name))) utimesSync(join(fresh, name), now, now);
@@ -98,11 +104,16 @@ export function hasFeed(gtfsDir: string): boolean {
   return REQUIRED.every((name) => existsSync(join(gtfsDir, name)));
 }
 
+/** A name for a file of a feed (GTFS-Flex has a .geojson). */
+function isFeeds(name: string): boolean {
+  return /\.(txt|geojson)$/i.test(name);
+}
+
 /** `--gtfs .` by mistake must not cost anyone their files. */
 function checkReplaceable(target: string): void {
   if (!existsSync(target)) return;
   const names = readdirSync(target);
-  const other = names.find((name) => !/\.(txt|geojson)$/i.test(name) && name !== CACHE_DIR && name !== RECORD);
+  const other = names.find((name) => !isFeeds(name) && ![CACHE_DIR, RECORD, ".DS_Store", "desktop.ini"].includes(name));
   if (other !== undefined || (names.length > 0 && !hasFeed(target) && !names.includes(RECORD))) {
     throw new FeedError(`${target} holds more than a feed (${other ?? names[0]}), so a download won't replace it; name another folder`);
   }

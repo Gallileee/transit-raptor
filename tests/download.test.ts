@@ -9,10 +9,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { main } from "../src/cli.js";
 import { downloadFeed } from "../src/download.js";
+import * as serverModule from "../src/server.js";
 import { Planner } from "../src/service.js";
+
+vi.mock("../src/server.js", { spy: true });
+const realCreate = (await vi.importActual<typeof serverModule>("../src/server.js")).createAppServer;
 
 const MINI = join(import.meta.dirname, "fixtures", "mini");
 let root: string;
@@ -147,6 +151,8 @@ describe("downloadFeed", () => {
     ["a connection cut off half way", () => void (answer.cut = true), /./],
     ["a page instead of a zip", () => void (zip = Buffer.from("<html>Moved</html>")), /can't be unpacked/],
     ["a zip that is no feed", () => void (zip = zipOf({ "readme.txt": "hello" })), /no stops\.txt/],
+    ["a feed without a calendar", () => void (zip = zipOf(Object.fromEntries(Object.entries(miniFeed()).filter(([name]) => !name.startsWith("calendar"))))), /calendar\.txt/],
+    ["a feed with a column renamed", () => void (zip = zipOf(miniFeed((name, text) => (name === "stops.txt" ? text.replace("stop_id,", "id,") : text)))), /./],
     ["a feed in a folder inside the zip", () => void (zip = zipOf({ "gtfs/stops.txt": "stop_id" })), /no stops\.txt/],
   ];
   it.each(failures)("leaves the feed before as it was after %s", async (_, fail, message) => {
@@ -172,6 +178,22 @@ describe("downloadFeed", () => {
     expect(asked).toEqual([]);
   });
 
+  it("goes on updating a feed whose zip has other files in it", async () => {
+    zip = zipOf({ ...miniFeed(), "LICENSE": "CC BY", "docs/readme.md": "hello" });
+    await downloadFeed(url, dir);
+    answer.etag = '"two"';
+    zip = zipOf(miniFeed());
+    expect(await downloadFeed(url, dir)).toBe("new");
+  });
+
+  it("isn't put off by what Finder and Explorer leave in a folder", async () => {
+    await downloadFeed(url, dir);
+    for (const name of [".DS_Store", "desktop.ini"]) writeFileSync(join(dir, name), "");
+    answer.etag = '"two"';
+    zip = zipOf(miniFeed((_, text) => `${text}\n`));
+    expect(await downloadFeed(url, dir)).toBe("new");
+  });
+
   it("replaces a feed that was unpacked by hand", async () => {
     cpSync(MINI, dir, { recursive: true });
     expect(await downloadFeed(url, dir)).toBe("new");
@@ -188,6 +210,9 @@ describe("serve --download", () => {
   it("needs a web address, and --reload to take the new feed up", async () => {
     expect(await run("--download", "gtfs.zip")).toEqual({ code: 2, first: expect.stringContaining("--download must be") });
     expect(await run("--download", "file:///etc/passwd")).toEqual({ code: 2, first: expect.stringContaining("--download must be") });
+    const secret = await run("--download", "https://me:secret@example.org/gtfs.zip");
+    expect(secret).toEqual({ code: 2, first: expect.stringContaining("--download must be") });
+    expect(secret.first).not.toContain("secret");
     expect(await run("--download", url, "--reload", "0")).toEqual({ code: 2, first: expect.stringContaining("--reload") });
     expect(asked).toEqual([]);
   });
@@ -198,6 +223,32 @@ describe("serve --download", () => {
     expect(code).toBe(2);
     expect(first).toMatch(/HTTP 404/);
   });
+});
+
+it("a server goes on after a check for a new feed went wrong", async () => {
+  await downloadFeed(url, dir);
+  vi.useFakeTimers({ toFake: ["setTimeout"] });
+  const said: string[] = [];
+  const before = ["SIGTERM", "SIGINT"].map((signal) => process.listeners(signal as "SIGTERM"));
+  const io = { out: () => {}, err: (l: string) => void said.push(l), now: () => new Date() };
+  let app: Server | undefined;
+  const create = vi.spyOn(serverModule, "createAppServer").mockImplementation((...args) => (app = realCreate(...args)));
+  try {
+    expect(await main(["serve", "--gtfs", dir, "--no-cache", "--port", "18097", "--download", url], io)).toBe(0);
+    rmSync(dir, { recursive: true });
+    answer.status = 503;
+    for (const hour of [1, 2]) {
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      await vi.waitFor(() => expect(said.filter((l) => l.includes("HTTP 503"))).toHaveLength(hour), { interval: 20 });
+    }
+  } finally {
+    create.mockRestore();
+    vi.useRealTimers();
+    app?.close();
+    ["SIGTERM", "SIGINT"].forEach((signal, i) => {
+      for (const l of process.listeners(signal as "SIGTERM")) if (!before[i]!.includes(l)) process.removeListener(signal, l);
+    });
+  }
 });
 
 it("the test's own zip is one that unzip accepts", () => {

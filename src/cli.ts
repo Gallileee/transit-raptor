@@ -244,7 +244,10 @@ async function serve(
     throw new UsageError("--reload must be a whole number of minutes from 0 (never) to 1440");
   }
   if (download !== undefined) {
-    if (!/^https?:$/.test(URL.parse(download)?.protocol ?? "")) throw new UsageError("--download must be the http(s) address of a feed's zip");
+    const address = URL.parse(download);
+    if (!address || !/^https?:$/.test(address.protocol) || address.username || address.password) {
+      throw new UsageError("--download must be the http(s) address of a feed's zip, without a user name or password");
+    }
     if (reload === 0) throw new UsageError("--download needs --reload above 0, or the new feed is never used");
   }
   // Said out loud because a container's first process gets no default handling of these: `docker
@@ -276,7 +279,9 @@ async function serve(
     io.err(`Looking for a new feed in ${gtfs} every ${reload} min`);
   }
   if (download !== undefined) {
-    const again = () => void setTimeout(() => void fetchFeed(download, gtfs, io).finally(again), DOWNLOAD_EVERY_MS).unref();
+    // The feed is in memory by now, so nothing that goes wrong here may stop the server.
+    const failed = (e: unknown) => io.err(`download: ${e instanceof Error ? e.message : String(e)}`);
+    const again = () => void setTimeout(() => void fetchFeed(download, gtfs, io).catch(failed).finally(again), DOWNLOAD_EVERY_MS).unref();
     again();
   }
   return 0;
