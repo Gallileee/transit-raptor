@@ -10,6 +10,8 @@ $ transit-raptor plan --gtfs data/pid --from "Anděl" --to "Letiště" --time 08
 $ transit-raptor serve --gtfs data/pid          # http://127.0.0.1:8080/
 ```
 
+With Docker, Prague's planner with today's timetable is [two commands](#with-docker).
+
 ![The web page: three journeys from Anděl to the airport, the selected one on the map in the lines' own colours](docs/screenshot.jpg)
 
 [Watch it in 20 seconds](https://github.com/Gallileee/transit-raptor/releases/download/v0.10.0/transit-raptor-0.10.0.mp4):
@@ -241,6 +243,24 @@ Alpha -> Delta, Náměstí, 2026-11-10
 
 Exit codes: `0` journeys found, `1` no journey, `2` bad input or feed.
 
+### With Docker
+
+```bash
+docker build -t transit-raptor https://github.com/Gallileee/transit-raptor.git
+docker run -p 127.0.0.1:8080:8080 -v transit-raptor:/data transit-raptor     # http://127.0.0.1:8080/
+```
+
+The container downloads PID's timetable at the first start (about 13 s until it answers, on the author's connection),
+keeps it in the volume, asks every hour for a newer one and takes it up without a restart. If the publisher can't be
+reached, or sends something that can't be read, the feed it has stays in use. `-e GTFS_URL=https://...` takes another city's GTFS zip,
+`-e GOLEMIO_API_KEY=...` adds live delays, `-e PORT=...` another port. Without Docker the same is
+`serve --gtfs DIR --download URL`, which replaces what is in `DIR` only if that is a feed.
+
+Give it at least 1 GB of memory. Taking up a new feed with three dates in use holds two feeds at once and peaked at
+943 MB; with a limit of 768 MB the container was killed there, and with 512 MB at the fourth search (PID, 31 Dec 2026).
+It runs as an ordinary user, needs to write only to `/data` and `/tmp`, and stops by itself when told to. It isn't meant for
+the open internet as it is: see Limitations.
+
 ### The web page
 
 !["Arrive by" 09:00 at the airport: a direct bus at 07:58, or leaving at 08:20 with one change, shown on the map](docs/arrive-by.jpg)
@@ -248,7 +268,7 @@ Exit codes: `0` journeys found, `1` no journey, `2` bad input or feed.
 ![The start page with "Your trips": two pinned, two recent, one of them step-free](docs/your-trips.jpg)
 
 ```bash
-node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reload 5]
+node dist/bin.js serve --gtfs data/pid [--port 8080] [--host 127.0.0.1] [--reload 5] [--download URL]
 ```
 
 It loads the feed and today's timetable at start (0.3 s from the cache, about 3 s without),

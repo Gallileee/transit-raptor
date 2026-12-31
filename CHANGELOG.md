@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A container: `docker run` starts the planner with Prague's timetable, or with any GTFS zip in `GTFS_URL`, and keeps it up to date.
+  It needs 1 GB of memory.
+- `serve --download URL` fetches the feed itself at the start and asks every hour for a newer one. A download that fails,
+  or can't be read as a feed, leaves the one in use. `npm run fetch-pid` works the same way and downloads nothing when it has the latest.
+- The server stops on SIGTERM and SIGINT after finishing the answers under way. In a container it had to be killed before.
 - Reach, a new page (`/reach`): everywhere one gets from a stop within 5 to 90 minutes, coloured on the map, by the
   usual time over an hour's departures, not that of a lucky minute. With a second stop it shows where two people can
   both be, and the best places to meet. A press on the map, or a stop's name, says how long it takes there. In the API:

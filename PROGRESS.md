@@ -1,5 +1,23 @@
 # Progress log
 
+## 2026-12-31 (scheduled run): a container that fetches its own timetable
+
+Why: trying the planner took Node, a build and a separate download, and the timetable ran out after two weeks. `serve` took up a
+new download, but nothing made one.
+
+Done (plan: docs/plans/2026-12-31-container.md): download.ts, `serve --download`, a Dockerfile, scripts/smoke-container.sh in CI,
+stopping on SIGTERM. The new feed is read before it replaces the old one.
+
+Verified: typecheck; 484 unit tests; 128 e2e (Edge); the smoke test. With PID's feed of 31 Dec and people searching four dates while a new
+download is checked and taken up: 1 GB is enough (peak 924 MB, 1,183 searches, none failed, the slowest 7 s; 943 MB with twelve dates), 768 MB is not.
+
+Not verified: on Linux outside Docker Desktop and CI; another city's feed; the hourly check over days; by an independent tester.
+
+Next steps:
+1. A public address: needs a limit per visitor, map tiles from a server that allows it, and a host with 1 GB (owner).
+2. 512 MB: let go of the old feed before reading the new one, or read it in a process of its own and hand over the cache file.
+3. "Leave by 08:32" in the Reach popup; a cancelled ride said on the way too on a phone.
+
 ## 2026-12-29 (scheduled run): from where one is there by a time
 
 Why: next step 1 of the entry below.

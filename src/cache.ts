@@ -65,9 +65,12 @@ export interface OpenOptions {
   readonly shapes?: boolean;
 }
 
+/** The cache's folder inside a feed's. */
+export const CACHE_DIR = ".transit-raptor-cache";
+
 /** The default place for a feed's cache: a folder inside the feed directory. */
 export function defaultCacheDir(gtfsDir: string): string {
-  return join(gtfsDir, ".transit-raptor-cache");
+  return join(gtfsDir, CACHE_DIR);
 }
 
 /** One cache file per feed directory, so several feeds can share a cache folder. */
