@@ -53,6 +53,16 @@ jobs:
             test-results/
           retention-days: 7
 
+  # The image, built and run as in the README, on the test feed.
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          persist-credentials: false
+      - run: docker build -t transit-raptor .
+      - run: bash scripts/smoke-container.sh transit-raptor
+
   # This workflow checked by workflow-guard (https://github.com/Gallileee/workflow-guard).
   workflow-guard:
     runs-on: ubuntu-latest
