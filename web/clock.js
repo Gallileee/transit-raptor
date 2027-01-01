@@ -42,6 +42,34 @@ export function clockIn(instant, zone) {
   };
 }
 
+/** How far `zone`'s clocks are ahead of UTC at an instant (ms). */
+function offsetIn(ms, zone) {
+  const { date, time } = clockIn(ms, zone);
+  return Date.parse(`${date}T${time}Z`) - Math.floor(ms / 60_000) * 60_000;
+}
+
+const HOUR = 3_600_000;
+
+/**
+ * When to leave to be somewhere `seconds` later, at the instant `at`: "08:32", "23:50 the day before" (`date`, the one
+ * asked about), or "02:45, after the clocks go back" where the clock alone would mislead. Undefined when this browser
+ * doesn't know the zone.
+ */
+export function leaveByText(at, seconds, zone, date) {
+  if (!isZone(zone)) return undefined;
+  const by = Date.parse(at);
+  const leave = by - seconds * 1000;
+  const clock = clockIn(leave, zone);
+  const text = clock.date < date ? `${clock.time} the day before` : clock.time;
+  const offset = offsetIn(leave, zone);
+  const change = offsetIn(by, zone) - offset;
+  if (change !== 0) return `${text}, before the clocks go ${change > 0 ? "forward" : "back"}`;
+  // No change on the way, but the clock may show this time twice that night.
+  if (offsetIn(leave + HOUR, zone) < offset) return `${text}, before the clocks go back`;
+  if (offsetIn(leave - HOUR, zone) > offset) return `${text}, after the clocks go back`;
+  return text;
+}
+
 /**
  * Two nights a year times are read on two clocks: a journey "02:30 → 02:10" takes 40 minutes,
  * and a board's rows after the change read an hour earlier. The minutes shown are the real ones;

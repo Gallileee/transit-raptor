@@ -248,7 +248,7 @@ test("arrive by: how long from a stop, and the journeys from it", async ({ page 
   await expect(status(page)).toContainText("To Delta");
   await page.locator("#to").fill("alpha");
   await page.locator("#to").press("Enter");
-  await expect(page.locator("#told")).toContainText("From Alpha to Delta, Náměstí: 15 min.");
+  await expect(page.locator("#told")).toContainText("From Alpha to Delta, Náměstí: 15 min, leave by 08:00.");
   await page.locator("#told").getByRole("link", { name: "Journeys" }).click();
   await expect(page).toHaveURL(/\/\?from=Alpha&to=Delta.*&time=08%3A15&window=0&arriveBy=1/);
   await expect(page.getByRole("radio", { name: "Arrive by" })).toBeChecked();
@@ -291,4 +291,63 @@ test("arrive by, shortly after midnight: the notice is about the evening's timet
   await open(page, { from: "", to: "Delta", time: "00:20", date: dayAfter });
   await expect(status(page)).toContainText("To Delta");
   await expect(page.locator("#notice")).toBeHidden();
+});
+
+// When to leave: the answer says which instant the deadline is, as the test feed's zone is the server's.
+
+/** The answers are about a deadline at this instant, in Prague (on a day without service, those of an ordinary one). */
+async function deadlineAt(page: Page, at: string) {
+  await page.route(/\/api\/reach\?/, async (route) => {
+    const response = await route.fetch({ url: route.request().url().replace(/date=[\d-]+/, `date=${AT.date}`) });
+    const body = await response.json();
+    await route.fulfill({ response, json: { ...body, at, feed: { ...body.feed, timeZone: "Europe/Prague" } } });
+  });
+}
+const pressAlpha = async (page: Page) => {
+  await page.locator("#to").fill("alpha");
+  await page.locator("#to").press("Enter");
+};
+
+test.describe("on a device in New York", () => {
+  test.use({ timezoneId: "America/New_York" });
+
+  test("arrive by: says when to leave, for a stop and in the popup", async ({ page }) => {
+    await deadlineAt(page, "2026-11-10T07:15:00Z");
+    await open(page, { from: "", to: "Delta", time: "08:15" });
+    await expect(status(page)).toContainText("To Delta");
+    await pressAlpha(page);
+    await expect(page.locator("#told")).toContainText("From Alpha to Delta, Náměstí: 15 min, leave by 08:00.");
+    const box = (await page.locator("#map").boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const text = await popup(page).textContent();
+    const [, minutes, time] = /About (\d+) min, leave by (\d\d:\d\d)/.exec(text!)!;
+    expect(time).toBe(new Date(Date.UTC(2026, 10, 10, 8, 15 - Number(minutes))).toISOString().slice(11, 16));
+  });
+
+  test("arrive by, the night the clocks go back: which 02:45 it is", async ({ page }) => {
+    await deadlineAt(page, "2026-10-25T02:00:00Z"); // 03:00 in winter time
+    await open(page, { from: "", to: "Delta", time: "08:15", date: "2026-10-25" });
+    await expect(status(page)).toContainText("To Delta");
+    await pressAlpha(page);
+    await expect(page.locator("#told")).toContainText("15 min, leave by 02:45, after the clocks go back.");
+  });
+});
+
+test("arrive by, two places: when to leave for each", async ({ page }) => {
+  await deadlineAt(page, "2026-11-10T07:30:00Z");
+  await open(page, { from: "", to: "delta", with: "charlie", time: "08:30", within: "60" });
+  await page.locator("#places button").first().click();
+  await expect(popup(page)).toContainText(/To Delta, Náměstí: leave by \d\d:\d\d\./);
+  await expect(popup(page)).toContainText(/To Charlie: leave by \d\d:\d\d\./);
+});
+
+test("no time to leave by for a whole hour of deadlines, nor when setting off at a time", async ({ page }) => {
+  for (const params of [{ from: "", to: "Delta", time: "08:30", window: "60" }, { from: "Delta", time: "08:00" }]) {
+    await open(page, params);
+    await expect(status(page)).toContainText("Delta");
+    await page.locator("#to").fill("charlie");
+    await page.locator("#to").press("Enter");
+    await expect(page.locator("#told")).toContainText("min");
+    await expect(page.locator("#told")).not.toContainText("leave by");
+  }
 });

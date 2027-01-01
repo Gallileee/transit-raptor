@@ -15,6 +15,7 @@ import { main } from "../src/cli.js";
 import { clockChangeText } from "../src/format.js";
 import type { LiveDeparture, LiveQuery, Realtime } from "../src/realtime.js";
 import { Planner } from "../src/service.js";
+import { leaveByText } from "../web/clock.js";
 import { clockChangeBetween, clockFor, clockSeconds, deadline, formatClock, formatDate, instantOf, parseClock, parseDate, serviceDayLength } from "../src/time.js";
 
 const PRAGUE = "Europe/Prague";
@@ -345,5 +346,34 @@ describe("deadline", () => {
     expect(at("2026-11-11", "03:00")).toBe("2026-11-11 03:00");
     expect(at("2026-10-25", "00:30")).toBe("2026-10-24 00:30 (+1)");
     expect(at("2026-03-29", "01:30")).toBe("2026-03-28 01:30 (+1)");
+  });
+});
+
+describe("when to leave to be there by a time (Reach)", () => {
+  const leaveBy = async (date: string, time: string) => {
+    const planner = new Planner(pragueAllYear());
+    const { at, feed, stops } = await planner.reach({ to: "delta", date, time, window: 0, within: 120 });
+    const alpha = Math.min(...stops.filter((s) => s.name === "Alpha").map((s) => s.typical));
+    const { journeys } = await planner.plan({ from: "alpha", to: "delta", date, time, arriveBy: true, window: 0 });
+    return { at, text: leaveByText(at, alpha, feed.timeZone, date), departure: journeys.at(-1)!.departure };
+  };
+
+  it("is when the last journey leaves the night the clocks go back", async () => {
+    // The bus of 24 Oct at 26:40, there at 27:40: 02:40 in summer time to 02:40 in winter time.
+    expect(await leaveBy("2026-10-25", "03:00")).toEqual({
+      at: "2026-10-25T02:00:00.000Z",
+      text: "02:40, before the clocks go back",
+      departure: "02:40",
+    });
+  });
+
+  it("is when the last journey leaves the night they go forward", async () => {
+    // 29 Mar's own 01:30 is 00:30 by the clock; the next bus is there at 04:40.
+    expect(await leaveBy("2026-03-29", "03:30")).toEqual({
+      at: "2026-03-29T01:30:00.000Z",
+      text: "00:30, before the clocks go forward",
+      departure: "00:30",
+    });
+    expect(await leaveBy("2026-03-29", "05:00")).toMatchObject({ text: "03:40", departure: "03:40" });
   });
 });
