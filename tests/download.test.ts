@@ -3,7 +3,7 @@
  * Against a real HTTP server on this machine, with real zip files.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import fs, { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -108,6 +108,18 @@ describe("downloadFeed", () => {
     rmSync(join(dir, "stop_times.txt"));
     expect(await downloadFeed(`${url}2`, dir)).toBe("new");
     expect(asked).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("waits until the files it has read are closed: Windows renames no folder with an open one in it", async () => {
+    const close = fs.close;
+    const slow = vi.spyOn(fs, "close").mockImplementation((fd, done) => void setTimeout(() => close(fd, done), 50));
+    try {
+      expect(await downloadFeed(url, dir)).toBe("new");
+      expect(await downloadFeed(`${url}2`, dir)).toBe("new");
+      expect(slow).toHaveBeenCalled();
+    } finally {
+      slow.mockRestore();
+    }
   });
 
   it("is noticed by a running planner, which then plans with the new feed", async () => {

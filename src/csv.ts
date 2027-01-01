@@ -50,9 +50,12 @@ export type Row = (column: string) => string;
 /**
  * Stream a CSV file, calling `onRow` for every data row. Returns the number of rows.
  * A UTF-8 byte order mark before the header is ignored; blank lines are skipped.
+ * The file is closed by then, also after an error: Windows renames no folder with an open file in it.
  */
 export async function readCsv(path: string, onRow: (row: Row) => void): Promise<number> {
-  const lines = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
+  const input = createReadStream(path, { encoding: "utf8" });
+  const closed = new Promise<void>((done) => input.once("close", done));
+  const lines = createInterface({ input, crlfDelay: Infinity });
   let index: Map<string, number> | undefined;
   let fields: string[] = [];
   const row: Row = (column) => {
@@ -60,16 +63,21 @@ export async function readCsv(path: string, onRow: (row: Row) => void): Promise<
     return at === undefined ? "" : (fields[at] ?? "");
   };
   let count = 0;
-  for await (const raw of lines) {
-    if (raw === "") continue;
-    if (index === undefined) {
-      const header = parseLine(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
-      index = new Map(header.map((name, i) => [name.trim(), i]));
-      continue;
+  try {
+    for await (const raw of lines) {
+      if (raw === "") continue;
+      if (index === undefined) {
+        const header = parseLine(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw);
+        index = new Map(header.map((name, i) => [name.trim(), i]));
+        continue;
+      }
+      fields = parseLine(raw);
+      onRow(row);
+      count++;
     }
-    fields = parseLine(raw);
-    onRow(row);
-    count++;
+  } finally {
+    input.destroy();
+    await closed;
   }
   return count;
 }

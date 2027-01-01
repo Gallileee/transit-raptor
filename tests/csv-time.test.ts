@@ -1,7 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import fs, { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CsvError, parseLine, readCsv } from "../src/csv.js";
 import {
   addDays,
@@ -37,6 +37,26 @@ describe("parseLine", () => {
 });
 
 describe("readCsv", () => {
+  it.each([
+    ["it is read", "id\n1\n", undefined],
+    ["a row is broken", `id\n"1\n${"2\n".repeat(100_000)}`, /unterminated/],
+  ])("has closed the file when %s", async (_, text, error) => {
+    const file = join(mkdtempSync(join(tmpdir(), "csv-")), "x.txt");
+    writeFileSync(file, text);
+    let closed = 0;
+    const close = fs.close;
+    const slow = vi.spyOn(fs, "close").mockImplementation((fd, done) => {
+      setTimeout(() => close(fd, (e) => (closed++, done?.(e))), 50);
+    });
+    try {
+      const read = readCsv(file, () => {});
+      await (error ? expect(read).rejects.toThrow(error) : read);
+      expect(closed).toBe(1);
+    } finally {
+      slow.mockRestore();
+    }
+  });
+
   it("reads by column name, skips a BOM and blank lines, handles CRLF", async () => {
     const dir = mkdtempSync(join(tmpdir(), "csv-"));
     const file = join(dir, "x.txt");
