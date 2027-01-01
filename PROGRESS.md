@@ -1,5 +1,26 @@
 # Progress log
 
+## 2027-01-01 (scheduled run): a cancelled ride said in view, and when to leave
+
+Why: next step 3 of the entry below.
+
+Done:
+- The message about rides cancelled since the search moves to the bottom of the screen while its place is out of view and it is
+  about the selected journey. It is one element that changes its position, not a second one, so screen readers hear it once. It can be closed.
+- A refresh keeps what is in view in its place (`keepingView` in app.js). Before, a message appearing above moved the list
+  by its height, as the browser's own scroll anchoring loses a journey that is replaced.
+- "leave by 08:32" on `/reach`, for one deadline (`window=0`). `/api/reach` gives `at`, the instant of the deadline, and the page takes the
+  seconds off that and reads it in the feed's zone: a time per stop from the server would leave out the walk to the stop.
+
+Verified: typecheck; 492 unit tests, also with TZ=UTC (there tests/download.test.ts failed once in five runs, in code this does not touch); 137 e2e (Edge). On 25 Oct and 29 Mar 2026 in Prague the time is that of the last
+journey `/api/plan` finds by arrival. Screenshots at 375 and 1440 px, light and dark, with the clocks going back.
+
+Not verified: on a real phone, in Safari, or with a screen reader (the test counts the changes of the live region); PID's feed; by an independent tester.
+
+Next steps:
+1. A public address and 512 MB: as in the entry below.
+2. For an hour of deadlines ("some time in the hour before") there is no one time to leave by: the popup could give it for the last one.
+
 ## 2026-12-31 (scheduled run): a container that fetches its own timetable
 
 Why: trying the planner took Node, a build and a separate download, and the timetable ran out after two weeks. `serve` took up a
@@ -382,7 +403,7 @@ Done:
 - Found on the way: the night bus "02:40 -> 02:40 (60 min)" crosses the change too, so the
   existing CLI test now expects the line.
 
-Verified: typecheck clean; 318 unit tests (5 new), also with TZ=UTC; 64 e2e (Edge, 2 new);
+Verified: typecheck clean; 318 unit tests (5 new), also with TZ=UTC (there tests/download.test.ts failed once in five runs, in code this does not touch); 64 e2e (Edge, 2 new);
 11/11 mutants caught (two board ones survived first: an empty `<p>` has no box, so
 `toBeHidden` passed without the `hidden` attribute; the test now checks the property).
 Screenshots at 1440 and 375 px from the built server on an all-year Prague copy of the test
