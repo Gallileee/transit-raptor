@@ -18,6 +18,10 @@
   a journey should have left. In the API: `refreshAt`.
 - A ride cancelled since the search is marked, with "Show other journeys" for the ones around it.
   Before, its journey went on looking as if it ran.
+- That message is in view wherever one is: while it is about the selected journey and its place is scrolled away, as on a phone,
+  it is at the bottom of the screen, with its button, until closed. A refresh no longer moves what one is reading.
+- Reach says when to leave: "leave by 08:32" for a place pressed on the map and a stop asked about, with "Arrive by" and "by just
+  that time". On the nights the clocks change it says which side of the change that is. In the API: `at`, the instant of `time`.
 - The keyboard's focus stays on its control when a warning appears in a journey.
 - Searches over a window do less work: 46% less time between busy stations of Prague (85 -> 46 ms on
   a loaded laptop), 20% between random stops. The journeys found are the same.

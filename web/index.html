@@ -90,10 +90,17 @@
         <p id="left" class="left" hidden>
           <span></span> <button type="button" id="leave-now">Leave now instead</button>
         </p>
-        <div aria-live="polite">
-          <p id="cancelled" class="cancelled" hidden>
-            <span></span> <button type="button" id="replan">Show other journeys</button>
-          </p>
+        <div id="cancelled-place">
+          <div id="cancelled-bar" class="cancelled-bar">
+            <div aria-live="polite">
+              <p id="cancelled" class="cancelled" hidden>
+                <span></span> <button type="button" id="replan">Show other journeys</button>
+              </p>
+            </div>
+            <button type="button" id="cancelled-close" class="icon" aria-label="Close" title="Close" hidden>
+              <svg aria-hidden="true"><use href="#remove" /></svg>
+            </button>
+          </div>
         </div>
         <div id="suggestions" class="suggestions" hidden></div>
         <ol id="results" class="results"></ol>

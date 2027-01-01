@@ -76,6 +76,11 @@ describe("Planner.reach to a place", () => {
     expect(answer.stops.map((s) => s.id)).not.toContain("E");
   });
 
+  it("says which instant the deadline is, also when it belongs to the evening before", async () => {
+    const at = async (time: string) => Date.parse((await planner.reach({ ...BY, time, window: 0 })).at);
+    expect((await at("08:15")) - (await at("00:20"))).toBe((7 * 60 + 55) * 60_000);
+  });
+
   it("agrees with the journeys by arrival", async () => {
     for (const time of ["08:15", "08:30", "09:00"]) {
       const { stops } = await planner.reach({ ...BY, time, window: 0, within: 120 });

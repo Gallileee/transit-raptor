@@ -179,3 +179,103 @@ test("a page in the background asks once it is looked at", async ({ page }) => {
   await look(false);
   await expect(options(page).nth(0).locator(".delay")).toHaveText("+4 min");
 });
+
+// The message about a cancelled ride, where one is looking.
+
+const said = (page: Page) => page.locator("#cancelled");
+/** Every change of what a screen reader is told about cancelled rides. */
+const countAnnouncements = (page: Page) =>
+  page.evaluate(() => {
+    const heard: string[] = ((window as any).heard = []);
+    const region = document.querySelector("[aria-live]:has(#cancelled)")!;
+    new MutationObserver(() => heard.push(region.textContent!.trim())).observe(region, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+const announcements = (page: Page) => page.evaluate(() => (window as any).heard.length as number);
+
+test("beside the map, in a list scrolled past the message, it is in view too and the list stays", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await live(page, (body, n) => n > 0 && without300(body));
+  await page.goto(search);
+  const first = options(page).nth(0);
+  await first.evaluate((item) => item.scrollIntoView({ block: "start" }));
+  const top = () => first.evaluate((item) => item.getBoundingClientRect().top);
+  const before = await top();
+  await expect(said(page)).toBeInViewport({ ratio: 1 });
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  const [bar, panel] = [(await page.locator("#cancelled-bar").boundingBox())!, (await page.locator(".panel").boundingBox())!];
+  expect(bar.x + bar.width).toBeLessThanOrEqual(panel.x + panel.width);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 375, height: 667 } });
+
+  /** The selected journey at the top of the screen, a control of it focused; the form and the messages above. */
+  async function onTheWay(page: Page) {
+    await page.goto(search);
+    await expect(options(page)).toHaveCount(2);
+    await options(page).nth(0).evaluate((item) => item.scrollIntoView({ block: "start" }));
+    await options(page).nth(0).locator("summary").evaluate((summary) => (summary as HTMLElement).focus({ preventScroll: true }));
+    await countAnnouncements(page);
+  }
+
+  test("a cancelled ride is said in view, once, and neither the focus nor the page moves", async ({ page }) => {
+    await live(page, (body, n) => n > 0 && without300(body), 2);
+    await onTheWay(page);
+    const top = () => options(page).nth(0).evaluate((item) => Math.round(item.getBoundingClientRect().top));
+    const before = await top();
+    await expect(said(page)).toContainText("bus 300 at 08:05 from Alpha");
+    await expect(said(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Show other journeys" })).toBeInViewport({ ratio: 1 });
+    expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+    await expect(options(page).nth(0).locator("summary")).toBeFocused();
+    await expect(page.getByText("Cancelled since you searched")).toHaveCount(1);
+    const once = await announcements(page);
+    expect(once).toBeGreaterThan(0);
+
+    // The map, under the list, then up again to its own place; another refresh meanwhile.
+    await page.locator("#map").scrollIntoViewIfNeeded();
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await expect(said(page)).toBeInViewport({ ratio: 1 });
+    await expect(asOf(page)).toHaveText("Delays as of 07:59:20.");
+    await page.locator("#status").evaluate((status) => status.scrollIntoView({ block: "start" }));
+    await expect(page.locator("#cancelled-bar")).not.toHaveClass(/floating/);
+    await expect(said(page)).toBeInViewport({ ratio: 1 });
+    expect(await announcements(page)).toBe(once);
+  });
+
+  test("the notice in view shows the other journeys", async ({ page }) => {
+    await live(page, (body, n) => n > 0 && without300(body));
+    await onTheWay(page);
+    await expect(page.locator("#cancelled-bar")).toHaveClass(/floating/);
+    await page.getByRole("button", { name: "Show other journeys" }).click();
+    await expect(options(page)).toHaveCount(1);
+    await expect(page.locator("#cancelled-bar")).not.toHaveClass(/floating/);
+    await expect(said(page)).toBeHidden();
+  });
+
+  test("the notice in view can be closed; the message stays in its place", async ({ page }) => {
+    await live(page, (body, n) => n > 0 && without300(body), 2);
+    await onTheWay(page);
+    const scrolled = await page.evaluate(() => scrollY);
+    await page.getByRole("button", { name: "Close" }).click();
+    await expect(said(page)).not.toBeInViewport();
+    await expect(options(page).nth(0)).toBeFocused();
+    expect(Math.abs((await page.evaluate(() => scrollY)) - scrolled)).toBeLessThan(200);
+    await expect(asOf(page)).toHaveText("Delays as of 07:59:20.");
+    await expect(said(page)).not.toBeInViewport();
+    await expect(said(page)).toContainText("bus 300 at 08:05 from Alpha");
+  });
+
+  test("a ride of a journey not chosen is said in its place only", async ({ page }) => {
+    await live(page, (body, n) => n > 0 && without300(body));
+    await page.goto(search);
+    await options(page).nth(1).click();
+    await options(page).nth(1).evaluate((item) => item.scrollIntoView({ block: "start" }));
+    await expect(said(page)).toContainText("bus 300");
+    await page.waitForTimeout(200);
+    await expect(said(page)).not.toBeInViewport();
+    await options(page).nth(0).click();
+    await page.locator("#map").evaluate((map) => map.scrollIntoView());
+    await expect(said(page)).toBeInViewport({ ratio: 1 });
+  });
+});

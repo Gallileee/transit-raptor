@@ -267,7 +267,7 @@ select:focus-visible,
   font-size: 0.85rem;
   color: var(--muted);
 }
-.trips .icon {
+:is(.trips, .cancelled-bar) .icon {
   flex: none;
   display: grid;
   place-items: center;
@@ -275,10 +275,10 @@ select:focus-visible,
   padding: 0;
   color: var(--muted);
 }
-.trips .icon:hover {
+:is(.trips, .cancelled-bar) .icon:hover {
   color: var(--text);
 }
-.trips svg {
+:is(.trips, .cancelled-bar) .icon svg {
   width: 18px;
   height: 18px;
   fill: none;
@@ -287,10 +287,10 @@ select:focus-visible,
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.trips .icon[aria-pressed="true"] {
+:is(.trips, .cancelled-bar) .icon[aria-pressed="true"] {
   color: var(--accent);
 }
-.trips .icon[aria-pressed="true"] svg {
+:is(.trips, .cancelled-bar) .icon[aria-pressed="true"] svg {
   fill: currentColor;
 }
 .trips p {
@@ -443,6 +443,48 @@ select:focus-visible,
 
 .cancelled {
   color: var(--error);
+}
+
+/* The same message where one is looking, when its place is out of view: over the list or the map. */
+.cancelled-bar.floating {
+  position: fixed;
+  z-index: 1100; /* over Leaflet's controls */
+  left: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  width: min(396px, 100vw - 24px);
+  max-height: 40vh;
+  overflow: auto;
+  display: flex;
+  align-items: start;
+  padding: 10px 4px 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--error);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+}
+.floating > div {
+  flex: 1;
+}
+.cancelled-bar .icon[hidden] {
+  display: none;
+}
+.cancelled-bar .icon {
+  height: 44px;
+  margin: -6px 0;
+  border: none;
+  background: none;
+}
+.floating .cancelled {
+  margin: 0;
+}
+/* What gets the focus stays clear of it. */
+.panel:has(.floating) :is(.results, .more) :is(a, button, summary) {
+  scroll-margin-bottom: 130px;
+}
+/* A refresh keeps what is in view in its place itself (keepingView), in browsers without scroll anchoring, too. */
+.layout:has(#results),
+.panel:has(#results) {
+  overflow-anchor: none;
 }
 
 .legs {

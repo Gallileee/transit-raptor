@@ -2,7 +2,7 @@
 // meet; or, with "Arrive by", from where one is at a stop by a time. The server gives the times to the stops once (up to the slider's end); the slider, a press on
 // the map and "How long to" are answered here from those. Everything is written with textContent, never as HTML.
 
-import { clockIn } from "./clock.js";
+import { clockIn, leaveByText } from "./clock.js";
 import { BANDS, later, meetingPlaces, nameKey, paint, prepare, tileTimes, timeAt } from "./reach-field.js";
 
 const $ = (id) => document.getElementById(id);
@@ -27,8 +27,8 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 const markers = L.layerGroup().addTo(map);
 
 /**
- * The answer shown: { query, people: [{ name, area }] } with one or two people, or undefined. With `query.arriveBy`
- * their `name` is where they go, not where they set off, and the times are those to it.
+ * The answer shown: { query, at, people: [{ name, area }] } with one or two people, or undefined. With `query.arriveBy`
+ * their `name` is where they go, not where they set off, and the times are those to it. `at` is the instant of the time asked.
  */
 let shown;
 let feed;
@@ -241,7 +241,7 @@ function clear() {
 function show(query, answers) {
   const people = answers.map(({ body }) => ({ name: body.from ?? body.to, area: prepare(body) }));
   answers.forEach(({ name, body }) => ($(name).value = query[name] = body.from ?? body.to));
-  shown = { query, people };
+  shown = { query, people, at: answers[0].body.at };
   showFeed(answers[0].body.feed);
   showNotice(answers[0].body.date); // the day searched: before 03:00 a time to arrive by is the evening before's
   showUrl();
@@ -352,8 +352,9 @@ function openPoint(at) {
       box.append(el("p", "", `${lead}more than ${LONGEST} min, or too far from a stop.`));
       return;
     }
-    if (!lead) box.append(el("strong", "", `About ${minutes(time.seconds)}`));
-    box.append(wayThere(person, time, lead));
+    const leave = leaveBy(time.seconds);
+    if (!lead) box.append(el("strong", "", `About ${minutes(time.seconds)}${leave && `, ${leave}`}`));
+    box.append(wayThere(person, time, lead && leave ? `${lead}${leave}. ` : lead));
   });
   const popup = L.popup({ maxWidth: 260 }).setLatLng(at).setContent(box).openOn(map);
   return { box, popup };
@@ -377,6 +378,13 @@ function wayThere(person, { stop, walk }, lead) {
   }
   line.append(`${minutes(stop.typical)} to ${stop.name}${range(stop)}${walk >= 30 ? `, then ${minutes(walk)} on foot` : ""}. `, journeysLink(person, stop.name));
   return line;
+}
+
+/** "leave by 08:32" to be there by just one time; "" otherwise: for an hour of them there is no one answer. */
+function leaveBy(seconds) {
+  const { arriveBy, window, date } = shown.query;
+  const text = arriveBy && window === "0" ? leaveByText(shown.at, seconds, feed.timeZone, date) : undefined;
+  return text ? `leave by ${text}` : "";
 }
 
 /** How much it depends on when one sets off. */
@@ -453,8 +461,10 @@ $("lookup").addEventListener("submit", async (event) => {
       const lead = shown.query.arriveBy ? `From ${name} to ${person.name}: ` : `From ${person.name} to ${name}: `;
       if (!stop) return [`${lead}more than ${LONGEST} min. `, journeysLink(person, name), ". "];
       const time = timeAt(person.area, stop.lat, stop.lon); // as a press on the map there says
-      if (nameKey(time.stop.name) !== key) return [wayThere(person, time, `${lead}${minutes(time.seconds)}. `)];
-      return [`${lead}${minutes(time.seconds)}${range(time.stop)}. `, journeysLink(person, name), ". "];
+      const leave = leaveBy(time.seconds);
+      const long = `${lead}${minutes(time.seconds)}${leave && `, ${leave}`}`;
+      if (nameKey(time.stop.name) !== key) return [wayThere(person, time, `${long}. `)];
+      return [`${long}${range(time.stop)}. `, journeysLink(person, name), ". "];
     }),
   );
 });

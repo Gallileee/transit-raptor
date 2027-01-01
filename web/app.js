@@ -201,7 +201,7 @@ async function search(steps = {}, chosen = "") {
   $("avoided").hidden = true;
   $("left").hidden = true;
   $("as-of").hidden = true;
-  $("cancelled").hidden = true;
+  showCancelled([]);
   $("more").hidden = true;
   $("walk").hidden = true;
   suggestionsBox.hidden = true;
@@ -308,7 +308,7 @@ function show({ body, ms }, added = "") {
   showMore(body.ends, body.walk);
   results.replaceChildren(...journeys.map(journeyItem));
   $("left").hidden = true;
-  $("cancelled").hidden = true;
+  showCancelled([]);
   live = body.live;
   showAsOf();
   $("walk").hidden = !body.walk || journeys.length === 0;
@@ -458,6 +458,12 @@ async function refresh() {
   clearTimeout(timeout);
   if (journeys !== shownNow) return; // another search since: it watches its own
   refreshing = undefined;
+  keepingView(() => takeUp(answer));
+  watch();
+}
+
+/** Shows what is new in a refresh's answer; undefined when there was none. */
+function takeUp(answer) {
   const gone = (j) => (due(j) ? { ...j, left: true } : j);
   if (answer) {
     setServerClock(answer);
@@ -481,7 +487,19 @@ async function refresh() {
     update(journeys.map(gone));
   }
   showAsOf(!answer);
-  watch();
+}
+
+/** Changes the page without moving what is in view: a message may come or go above it. */
+function keepingView(change) {
+  const panel = results.parentElement;
+  const all = () => document.querySelectorAll("header, form, #status, .leg, #more, #map");
+  const top = Math.max(0, panel.getBoundingClientRect().top);
+  const index = [...all()].findIndex((node) => node.getBoundingClientRect().bottom > top);
+  const at = () => all()[index]?.getBoundingClientRect().top ?? 0;
+  const before = at();
+  change();
+  panel.scrollTop += at() - before; // beside the map the panel scrolls, on a phone the page
+  window.scrollBy(0, at() - before);
 }
 
 document.addEventListener("visibilitychange", refresh);
@@ -504,9 +522,48 @@ function withoutLive({ fallback, ...journey }, cancelled) {
 function showCancelled(rides) {
   const text = rides.length > 0 ? `Cancelled since you searched: ${rideList(rides)}.` : "";
   const line = $("cancelled").firstElementChild;
-  if (line.textContent !== text) line.textContent = text; // read out once, not at every refresh
+  if (line.textContent !== text) {
+    line.textContent = text; // read out once, not at every refresh
+    closed = false;
+  }
   $("cancelled").hidden = rides.length === 0;
+  cancelled = new Set(rides.map(rideName));
+  placeCancelled();
 }
+
+/** The rides that message names; whether its place in the page is in view; whether it was closed elsewhere. */
+let cancelled = new Set();
+let placeInView = true;
+let closed = false;
+
+/**
+ * On a phone the message's place may be far above the journey, or the map, one is looking at. When it is about
+ * the selected journey it is then at the bottom of the screen instead. It is the same element, so that it
+ * is read out once, and its place keeps its height, so that nothing moves.
+ */
+function placeCancelled() {
+  const chosen = journeys[[...results.children].findIndex((item) => item.ariaSelected === "true")];
+  const float = !placeInView && !closed && !!chosen?.legs.some((l) => l.canceled && cancelled.has(rideName(l)));
+  const bar = $("cancelled-bar");
+  if (float === bar.classList.contains("floating")) return;
+  $("cancelled-place").style.height = float ? `${$("cancelled-place").offsetHeight}px` : "";
+  bar.classList.toggle("floating", float);
+  $("cancelled-close").hidden = !float;
+}
+
+new IntersectionObserver(
+  (entries) => {
+    placeInView = entries.at(-1).intersectionRatio >= 0.5;
+    placeCancelled();
+  },
+  { threshold: [0, 0.5, 1] },
+).observe($("cancelled-place"));
+
+$("cancelled-close").addEventListener("click", () => {
+  closed = true;
+  placeCancelled();
+  results.querySelector("[aria-selected=true]")?.focus({ preventScroll: true }); // the button goes
+});
 
 /** The search shown, asked again: the journeys the server finds now, in place of those shown. */
 $("replan").addEventListener("click", async () => {
@@ -945,6 +1002,7 @@ function passedList(passed) {
 function select(index, { fit = true } = {}) {
   [...results.children].forEach((item, i) => item.setAttribute("aria-selected", String(i === index)));
   showUrl(index);
+  placeCancelled();
   draw(journeys[index], { fit });
 }
 

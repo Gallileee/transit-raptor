@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { clockChangeText as cliText } from "../src/format.js";
-import { clockChangeText, clockIn, isZone, zoneOrDevice } from "../web/clock.js";
+import { clockChangeText, clockIn, isZone, leaveByText, zoneOrDevice } from "../web/clock.js";
 
 const utc = (...parts: [number, number, number, number, number]) => new Date(Date.UTC(...parts));
 
@@ -69,5 +69,42 @@ describe("clockChangeText", () => {
     expect(clockChangeText(changes[0]!, "departures")).toBe(
       "The clocks go back from 03:00 to 02:00 during these departures, so times after the change are an hour earlier on the clock.",
     );
+  });
+});
+
+describe("leaveByText", () => {
+  const PRAGUE = "Europe/Prague";
+  const text = (by: Date, minutes: number, date: string, zone = PRAGUE) => leaveByText(by.toISOString(), minutes * 60, zone, date);
+
+  it("is the time so long before the deadline, to the minute one has to have left by", () => {
+    expect(text(utc(2026, 10, 10, 8, 0), 28, "2026-11-10")).toBe("08:32");
+    expect(text(utc(2026, 10, 10, 8, 0), 27.5, "2026-11-10")).toBe("08:32"); // 08:32:30
+    expect(text(utc(2026, 10, 10, 8, 0), 0, "2026-11-10")).toBe("09:00");
+  });
+
+  it("says when that is the day before the one asked about", () => {
+    expect(text(utc(2026, 10, 9, 23, 20), 30, "2026-11-10")).toBe("23:50 the day before");
+    expect(text(utc(2026, 10, 9, 23, 20), 20, "2026-11-10")).toBe("00:00");
+  });
+
+  it("is right when the clocks go forward in between, and says so", () => {
+    const by = utc(2026, 2, 29, 1, 30); // 03:30 in summer time, half an hour after 01:59
+    expect(text(by, 20, "2026-03-29")).toBe("03:10");
+    expect(text(by, 30, "2026-03-29")).toBe("03:00");
+    expect(text(by, 31, "2026-03-29")).toBe("01:59, before the clocks go forward");
+  });
+
+  it("says which of the two 02:45s it is when the clocks go back", () => {
+    const by = utc(2026, 9, 25, 2, 30); // 03:30 in winter time
+    expect(text(by, 20, "2026-10-25")).toBe("03:10");
+    expect(text(by, 45, "2026-10-25")).toBe("02:45, after the clocks go back");
+    expect(text(by, 105, "2026-10-25")).toBe("02:45, before the clocks go back");
+    // There by the first 02:50: both are before the change, but the clock shows 02:30 again.
+    expect(text(utc(2026, 9, 25, 0, 50), 20, "2026-10-25")).toBe("02:30, before the clocks go back");
+    expect(text(utc(2026, 9, 25, 0, 50), 60, "2026-10-25")).toBe("01:50");
+  });
+
+  it("says nothing rather than a time in another zone", () => {
+    expect(text(utc(2026, 10, 10, 8, 0), 28, "2026-11-10", "Mars/Olympus")).toBeUndefined();
   });
 });

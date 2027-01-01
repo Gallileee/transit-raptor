@@ -439,6 +439,8 @@ export interface ReachResponse {
   /** With `to`, for a time shortly after midnight, the day before the one asked (as in PlanResponse). */
   date: string;
   time: string;
+  /** The instant `time` is, ISO 8601: taking seconds off it is right on the nights the clocks change, too. */
+  at: string;
   window: number;
   within: number;
   stepFree: boolean;
@@ -907,7 +909,7 @@ export class Planner {
     if (!place.trim()) throw new RequestError("from or to is required");
     if (side === "to" && request.from?.trim()) throw new RequestError("give from or to, not both");
     if (side === "to" && !request.time) throw new RequestError("time is required with to");
-    const { date, at } = await this.when(request.date, request.time, side === "to");
+    const { date, at, zone } = await this.when(request.date, request.time, side === "to");
     const window = request.window ?? 60;
     if (!Number.isInteger(window) || window < 0 || window > 120) {
       throw new RequestError("window must be a whole number of minutes from 0 to 120");
@@ -931,6 +933,7 @@ export class Planner {
         to: side === "to" ? name : null,
         date: formatDate(date),
         time: loaded.clock(at),
+        at: instantOf(date, at, zone).toISOString(),
         window,
         within,
         stepFree,
