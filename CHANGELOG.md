@@ -6,6 +6,7 @@
   It needs 1 GB of memory.
 - `serve --download URL` fetches the feed itself at the start and asks every hour for a newer one. A download that fails,
   or can't be read as a feed, leaves the one in use. `npm run fetch-pid` works the same way and downloads nothing when it has the latest.
+- On Windows a download could fail with EPERM when its files, just read, were not closed yet. It now waits for that.
 - The server stops on SIGTERM and SIGINT after finishing the answers under way. In a container it had to be killed before.
 - Reach, a new page (`/reach`): everywhere one gets from a stop within 5 to 90 minutes, coloured on the map, by the
   usual time over an hour's departures, not that of a lucky minute. With a second stop it shows where two people can

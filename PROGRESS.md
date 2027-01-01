@@ -1,5 +1,14 @@
 # Progress log
 
+## 2027-01-01: why tests/download.test.ts failed once
+
+That run's message was not kept, so its cause is not certain. Two things can fail "fetches all of it again from another address":
+- A fault, fixed: `readCsv` was done at the end of a file's text, before the file was closed, and Windows renames no folder with an open
+  file in it (EPERM). With every close put off by 1 ms or more, 3 of 3 downloads failed, now none. With nothing put off it never
+  happened in 13,000 downloads, so it is rare.
+- A starved machine, not fixed: with eight whole suites at once the test passed its 5 s limit in 4 of 16 runs, with other tests of other files. It
+  starts `unzip` three times. Alone it takes 0.25 s and failed in none of 13 runs.
+
 ## 2027-01-01 (scheduled run): a cancelled ride said in view, and when to leave
 
 Why: next step 3 of the entry below.

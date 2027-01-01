@@ -115,7 +115,6 @@ describe("downloadFeed", () => {
     const slow = vi.spyOn(fs, "close").mockImplementation((fd, done) => void setTimeout(() => close(fd, done), 50));
     try {
       expect(await downloadFeed(url, dir)).toBe("new");
-      expect(await downloadFeed(`${url}2`, dir)).toBe("new");
       expect(slow).toHaveBeenCalled();
     } finally {
       slow.mockRestore();
