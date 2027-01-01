@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2027-01-01)
+
+How far one gets, a container that keeps its own timetable, and delays that stay current.
 
 - A container: `docker run` starts the planner with Prague's timetable, or with any GTFS zip in `GTFS_URL`, and keeps it up to date.
   It needs 1 GB of memory.
@@ -26,7 +28,6 @@
 - The keyboard's focus stays on its control when a warning appears in a journey.
 - Searches over a window do less work: 46% less time between busy stations of Prague (85 -> 46 ms on
   a loaded laptop), 20% between random stops. The journeys found are the same.
-
 - Searches over a window do less again: they scan from the origin only what leaves at that moment, and
   follow only what can still reach the destination in time. Between busy stations of Prague
   an hour takes 7-13 ms instead of 79-94, between random stops 4.7 instead of 6.0. The journeys found are the same.
